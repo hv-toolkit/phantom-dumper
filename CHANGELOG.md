@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- `README.md` redesigned with emoji section headers, status and activity badge
+  rows, GitHub alert callouts, collapsible layout/settings sections, a task-list
+  status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
 
 ## [1.0.0] - 2026-12-20
 
