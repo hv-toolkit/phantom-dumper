@@ -56,7 +56,7 @@ def init(force=False):
     _id += 1
     res, sid = _post({
         'jsonrpc': '2.0', 'id': _id, 'method': 'initialize',
-        'params': {'protocolVersion': PROTO, 'capabilities': {}, 'clientInfo': {'name': 'ff-dumper', 'version': '1.0'}},
+        'params': {'protocolVersion': PROTO, 'capabilities': {}, 'clientInfo': {'name': 'phantom-dumper', 'version': '1.0'}},
     })
     if not sid:
         raise RuntimeError('no Mcp-Session-Id returned: %r' % (res,))

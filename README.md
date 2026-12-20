@@ -6,9 +6,9 @@
 
 **Universal IL2CPP dumper for ELF64 `arm64-v8a` and ELF32 `armeabi-v7a` binaries — static dumps, live memory capture, XAPK import, IDA Pro bridge and a 401-label `Offsets.hpp` builder behind a 10-tab desktop GUI.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Hidden-Rhythm/ff-dumper/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](https://github.com/Hidden-Rhythm/ff-dumper/actions/workflows/ci.yml)
-[![CodeQL](https://img.shields.io/github/actions/workflow/status/Hidden-Rhythm/ff-dumper/codeql.yml?branch=main&label=CodeQL&logo=github&style=for-the-badge)](https://github.com/Hidden-Rhythm/ff-dumper/actions/workflows/codeql.yml)
-[![License](https://img.shields.io/github/license/Hidden-Rhythm/ff-dumper?color=8b5cf6&style=for-the-badge)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/hv-toolkit/phantom-dumper/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](https://github.com/hv-toolkit/phantom-dumper/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/hv-toolkit/phantom-dumper/codeql.yml?branch=main&label=CodeQL&logo=github&style=for-the-badge)](https://github.com/hv-toolkit/phantom-dumper/actions/workflows/codeql.yml)
+[![License](https://img.shields.io/github/license/hv-toolkit/phantom-dumper?color=8b5cf6&style=for-the-badge)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white&style=for-the-badge)](https://www.python.org/)
 [![Version](https://img.shields.io/badge/version-v1.0.0-7c3aed?style=for-the-badge)](CHANGELOG.md)
 [![Selftest](https://img.shields.io/badge/selftest-44%20checks%20pass-34d399?style=for-the-badge)](#verification)
@@ -60,8 +60,8 @@
 **Requirements:** Python 3.11+ (tested on 3.11.9), `capstone==5.0.7`. `cryptography` or `pycryptodome` is optional and only needed for ACE-protected metadata. tkinter ships with the python.org Windows installer.
 
 ```powershell
-git clone https://github.com/Hidden-Rhythm/ff-dumper.git
-cd ff-dumper
+git clone https://github.com/hv-toolkit/phantom-dumper.git
+cd phantom-dumper
 python -m pip install -r requirements.txt
 python app.py
 ```
@@ -280,7 +280,7 @@ Full test matrix, unit-test names, locked hashes and reproduction steps: [`docs/
 ## Repository layout
 
 ```text
-ff-dumper/
+phantom-dumper/
 ├── app.py                    10-tab tkinter GUI, engine worker queue, --selftest
 ├── run.bat                   repo-relative launcher
 ├── requirements.txt          capstone==5.0.7 (optional ACE backends in comments)
@@ -360,7 +360,7 @@ Ignored locally: `/input/`, `/input_ff/`, `/input_codm/`, `/outputs_*/`, `/ida/f
 - **Security** — see [`SECURITY.md`](SECURITY.md): report tool vulnerabilities privately via GitHub Security Advisories.
 - **Support** — see [`SUPPORT.md`](SUPPORT.md).
 - **Community** — [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1).
-- **License** — [MIT](LICENSE) © 2026 Hidden-Rhythm. Vendored reference sources in `tools/ref/` are MIT © 2016 Perfare ([`tools/ref/LICENSE`](tools/ref/LICENSE)).
+- **License** — [MIT](LICENSE) © 2026 hv-toolkit. Vendored reference sources in `tools/ref/` are MIT © 2016 Perfare ([`tools/ref/LICENSE`](tools/ref/LICENSE)).
 
 ## Acknowledgements
 

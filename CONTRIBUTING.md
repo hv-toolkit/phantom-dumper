@@ -7,8 +7,8 @@ across the codebase.
 ## Development setup
 
 ```powershell
-git clone https://github.com/Hidden-Rhythm/ff-dumper.git
-cd ff-dumper
+git clone https://github.com/hv-toolkit/phantom-dumper.git
+cd phantom-dumper
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```

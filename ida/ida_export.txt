@@ -1,4 +1,4 @@
-input: C:\Users\91827\ff-dumper\input\libil2cpp.so
+input: input/libil2cpp.so
 imagebase: 0x0
 functions: 285703
 targets: COW.GameFacade::CurrentLocalPlayerID, COW.GameFacade::GetLocalPlayerUserID

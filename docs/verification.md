@@ -84,8 +84,8 @@ it on a fresh checkout.
 |------|------:|---------|
 | `tools/templates/Offsets.hpp` | 47,736 | `05906a4a12c28757dc4e23f65bb79f661d64d121043231d3c5806bec4956cc61` |
 | `settings.example.json` | 556 | `0b6c905dcb5c30af8680aadcad267866bcf9031300f13b8c299dca593863ba76` |
-| `ida/ida_export.json` | 18,569 | `32dad924c25c93b78c4dd522654f7ef9c32a21583a6e1a85827b4fb33df978d5` |
-| `ida/ida_export.txt` | 7,432 | `9f22cd10aa1d34c602de3f636d5b01717b0f763d777761c5c2c27edb8db985bf` |
+| `ida/ida_export.json` | 18,539 | `7fa6774c78143739f1a97479059f2810f3ae4fdb766f2681ce4bf0931451520d` |
+| `ida/ida_export.txt` | 7,407 | `6d214cfc4cfd140b5fb03c28425ccd0cbfeffe8ae5c0ba815a013d526908f6fd` |
 | `docs/assets/gui-auto-dump.png` | 88,765 | `49ec731aa6311c484b8ec51335bee1ea35698d0d71cf211355fbc7795a6a3ca7` |
 | `docs/assets/banner.svg` | 5,493 | `d1b76c499b8b0fe9b7fea3b77cc2fc63aac123c2818a2baba41cb41421df8995` |
 

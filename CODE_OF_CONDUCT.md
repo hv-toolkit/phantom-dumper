@@ -61,7 +61,7 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement through GitHub
 (the repository maintainers at
-[github.com/Hidden-Rhythm](https://github.com/Hidden-Rhythm) or a confidential
+[github.com/hv-toolkit](https://github.com/hv-toolkit) or a confidential
 report via the repository's Security Advisories if privacy is required).
 All complaints will be reviewed and investigated promptly and fairly.
 

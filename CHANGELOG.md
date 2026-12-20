@@ -86,5 +86,5 @@ First public release of the cleaned, documented, CI-backed repository.
 - Reference output hashes unchanged for `outputs_v8a/`, `outputs_ffn_v8a/`,
   `outputs_ffn_v7a/` (16 files; see `docs/verification.md`).
 
-[Unreleased]: https://github.com/Hidden-Rhythm/ff-dumper/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/Hidden-Rhythm/ff-dumper/releases/tag/v1.0.0
+[Unreleased]: https://github.com/hv-toolkit/phantom-dumper/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/hv-toolkit/phantom-dumper/releases/tag/v1.0.0
