@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use Phantom Dumper in your work, please cite it as below."
+type: software
+title: "Phantom Dumper — Universal IL2CPP Dumper (ARM64 / ARMv7)"
+version: "1.0.0"
+date-released: "2026-12-20"
+license: MIT
+repository-code: "https://github.com/Hidden-Rhythm/ff-dumper"
+url: "https://github.com/Hidden-Rhythm/ff-dumper"
+authors:
+  - name: "Hidden-Rhythm"
+    alias: "Hidden-Rhythm"
+keywords:
+  - il2cpp
+  - reverse-engineering
+  - elf
+  - arm64
+  - armv7
+  - unity
+  - global-metadata
+  - dumper
+  - xapk

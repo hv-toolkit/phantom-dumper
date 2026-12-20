@@ -1,0 +1,92 @@
+name: Bug report
+description: Something in Phantom Dumper is not behaving as documented.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing a bug. Please **do not attach game binaries or metadata
+        files** — hashes and sizes are enough. See `docs/verification.md` and
+        `docs/faq.md` first if the issue involves missing `input/` or `outputs_*`.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "v1.0.0 or the git commit hash"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Auto Dump pipeline
+        - AOB Dumper
+        - Match Dump / Knock Dump
+        - Code Finder
+        - InitBase Finder
+        - Offset Dumper / Offsets.hpp
+        - Entities
+        - Settings
+        - VM Finder / CR-MR discovery
+        - XAPK / APK import
+        - Live attach (core.memdump)
+        - IDA bridge (core.ida_bridge / tools/ida_export.py)
+        - Verifiers / tests / CI
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Actual behavior, including the full console output or traceback.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, capstone version, tkinter availability.
+      placeholder: "Windows 11, Python 3.11.9, capstone 5.0.7"
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target build (if relevant)
+      description: Game, ELF size + SHA-256, metadata size + version. Do not attach the files.
+      placeholder: "libil2cpp.so 182,689,016 B sha256 aa4e4fee…, global-metadata.dat v31 46,240,156 B"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output / traceback
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and the docs/FAQ first.
+          required: true
+        - label: I did not attach copyrighted game binaries or metadata files.
+          required: true
+        - label: I can reproduce this on the current main branch.
+          required: true

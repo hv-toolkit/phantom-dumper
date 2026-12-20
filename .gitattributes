@@ -1,0 +1,24 @@
+# Default: normalize text files to LF in the repository.
+* text=auto eol=lf
+
+# Byte-locked assets — never apply EOL normalization.
+tools/templates/Offsets.hpp -text
+ida/ida_export.json -text
+ida/ida_export.txt -text
+runtime_*/** -text
+
+# Windows batch scripts stay CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets.
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.so binary
+*.dat binary
+*.i64 binary
+*.id0 binary
+*.id1 binary
+*.id2 binary

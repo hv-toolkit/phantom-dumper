@@ -1,0 +1,1303 @@
+{
+ "schema": "v-runtime-offsets/1",
+ "target": "Call of Duty: Mobile 1.0.60",
+ "package": "com.activision.callofduty.shooter",
+ "abi": "arm64-v8a",
+ "device": "MEmu x86_64 Android 9, arm64 image translated by libhoudini",
+ "captured": "2026-12-20T22:32:58+08:00",
+ "capture": {
+  "tool": "frida 16.7.19 python -> remote frida-server (renamed /data/local/tmp/.fsrv) -> session.attach(pid)",
+  "mode": "attach to already-running game (plain launch, no spawn gating, no Interceptor hooks)",
+  "pid": 19547,
+  "reads": "/proc/self/maps, NativePointer reads of libunity.so image + runtime metadata/heap objects",
+  "stability": "pidof com.activision.callofduty.shooter returned 19547 before and after attach/detach"
+ },
+ "inputs": {
+  "libunity.so": {
+   "bytes": 274610392,
+   "sha256": "7b4a28e5f3f8cbfd5773d8ac9fc514fabf64e9bb36ab63cc094aded6169ff1d9"
+  },
+  "global-metadata.dat": {
+   "bytes": 63951972,
+   "sha256": "4392275ddf22686042ca6501d7e190d3175f5d58aad35da93774ec6a567d9ce4",
+   "version": 23,
+   "type_defs": 53219,
+   "methods": 493116,
+   "fields": 364615
+  }
+ },
+ "module": {
+  "elf": "libunity.so ELF64 aarch64",
+  "base_this_run": "0x7fe2d0500000",
+  "note": "base is ASLR per launch; every offset below is an RVA relative to base (base = mapping at file offset 0 whose first dword is ELF magic 0x464c457f)",
+  "single_mapping": "libunity.so is mapped once (linear, 19 map lines this run; no whole-file duplicate image)",
+  "maps_lines": 19,
+  "metadata_mapping_this_run": "7fe2c6b83000-7fe2ca881000 r--p 00000000 00:1b 1538                       /storage/emulated/0/Android/data/com.activision.callofduty.shooter/files/il2cpp/Metadata/global-metadata.dat",
+  "libil2cpp_note": "no separate libil2cpp.so: il2cpp runtime and metadata registrations are linked inside libunity.so"
+ },
+ "runtime_offsets": {
+  "metadata_registration": {
+   "rva": "0xFCC19E0",
+   "layout": "8 pairs x 16 B: u32 count at +i*16, pad u32, u64 pointer at +i*16+8 (points relocated at load)",
+   "pairs": [
+    {
+     "i": 0,
+     "slot": "0x00",
+     "name": "genericClasses",
+     "count": 129977,
+     "ptr_rva": "0xFAFE4D8"
+    },
+    {
+     "i": 1,
+     "slot": "0x10",
+     "name": "genericInsts",
+     "count": 34346,
+     "ptr_rva": "0xFABB388"
+    },
+    {
+     "i": 2,
+     "slot": "0x20",
+     "name": "genericMethodTable",
+     "count": 120293,
+     "ptr_rva": "0x89F0F4"
+    },
+    {
+     "i": 3,
+     "slot": "0x30",
+     "name": "types",
+     "count": 275104,
+     "ptr_rva": "0xF2B0348"
+    },
+    {
+     "i": 4,
+     "slot": "0x40",
+     "name": "methodSpecs",
+     "count": 123897,
+     "ptr_rva": "0xA069D8"
+    },
+    {
+     "i": 5,
+     "slot": "0x50",
+     "name": "fieldOffsets",
+     "count": 53219,
+     "ptr_rva": "0x101373B0"
+    },
+    {
+     "i": 6,
+     "slot": "0x60",
+     "name": "typeDefinitionsSizes",
+     "count": 53219,
+     "ptr_rva": "0x1019F2C8"
+    },
+    {
+     "i": 7,
+     "slot": "0x70",
+     "name": "metadataUsages",
+     "count": 278379,
+     "ptr_rva": "0xF87E880"
+    }
+   ]
+  },
+  "code_registration": {
+   "rva": "0xFCC1938",
+   "note": "same pair layout; pair 0 is the methodPointers table indexed by methodIndex (verified live on 16 methods)",
+   "pairs": [
+    {
+     "i": 0,
+     "slot": "0x00",
+     "count": 485895,
+     "ptr_rva": "0xF4C9848"
+    },
+    {
+     "i": 1,
+     "slot": "0x10",
+     "count": 3466,
+     "ptr_rva": "0xFCB3890"
+    },
+    {
+     "i": 2,
+     "slot": "0x20",
+     "count": 59785,
+     "ptr_rva": "0xFC291C8"
+    },
+    {
+     "i": 3,
+     "slot": "0x30",
+     "count": 23013,
+     "ptr_rva": "0xFBFC2A0"
+    },
+    {
+     "i": 4,
+     "slot": "0x40",
+     "count": 10518,
+     "ptr_rva": "0xFC9DE78"
+    },
+    {
+     "i": 5,
+     "slot": "0x50",
+     "count": 1856,
+     "ptr_rva": "0xFCBA4E0"
+    },
+    {
+     "i": 6,
+     "slot": "0x60",
+     "count": 971,
+     "ptr_rva": "0x10207FC8"
+    },
+    {
+     "i": 7,
+     "slot": "0x70",
+     "count": 0,
+     "ptr_rva": "0x0"
+    }
+   ]
+  },
+  "metadata_usages": {
+   "array_rva": "0xF87E880",
+   "bss_slot_base_rva": "0x10423D90",
+   "slot_formula": "usage slot for dest d = base + 0x10423D90 + d*8 (BSS); *(slot) = resolved pointer; usage array entry at base+0xF87E880+d*8 points to that slot",
+   "entries": {
+    "16246": {
+     "usage_dest": 16246,
+     "kind": 1,
+     "metadata_index": "0x311D8",
+     "arr_slot_rva": "0xF89E430",
+     "bss_slot_rva": "0x10443940",
+     "arr_entry_is_bss_slot": true,
+     "live_slot_value": "0x7fe2bda59f20",
+     "resolves_to": "Il2CppClass* GameUI.UIUtil (TD 24229)"
+    },
+    "21528": {
+     "usage_dest": 21528,
+     "kind": 1,
+     "metadata_index": "0x2BA17",
+     "arr_slot_rva": "0xF8A8940",
+     "bss_slot_rva": "0x1044DE50",
+     "arr_entry_is_bss_slot": true,
+     "live_slot_value": "0x7fe2bf0e8f80",
+     "resolves_to": "Il2CppClass* GameBase.LocalPlayerDataStore (TD 27215)"
+    },
+    "29186": {
+     "usage_dest": 29186,
+     "kind": 1,
+     "metadata_index": "0x30703",
+     "arr_slot_rva": "0xF8B7890",
+     "bss_slot_rva": "0x1045CDA0",
+     "arr_entry_is_bss_slot": true,
+     "live_slot_value": "0x7fe2bda544e8",
+     "resolves_to": "Il2CppClass* GameEngine.SystemManager (TD 23166)"
+    },
+    "30360": {
+     "usage_dest": 30360,
+     "kind": 1,
+     "metadata_index": "0x2BA47",
+     "arr_slot_rva": "0xF8B9D40",
+     "bss_slot_rva": "0x1045F250",
+     "arr_entry_is_bss_slot": true,
+     "live_slot_value": "0x0",
+     "resolves_to": "Il2CppClass* GameBase.PushManager (TD 15360); live type entry 0x2BA47 decodes kind CLASS data 15360; slot value is 0 this run"
+    },
+    "58376": {
+     "usage_dest": 58376,
+     "kind": 6,
+     "metadata_index": "14934",
+     "arr_slot_rva": "0xF8F08C0",
+     "bss_slot_rva": "0x10495DD0",
+     "arr_entry_is_bss_slot": true,
+     "live_slot_value": "0x7fe2bf835990",
+     "resolves_to": "Il2CppMethodRef descriptor, name string 'get_Instance' (methodSpec 14934)"
+    }
+   }
+  },
+  "class_layout": {
+   "note": "Il2CppClass is a custom protected layout on this build (not the stock Unity 2018.4 header). Offsets below verified on live class objects.",
+   "fields": {
+    "+0x00": "u32 magic 0x434F446D in the low dword ('CODM')",
+    "+0x78": "u64 static_fields pointer",
+    "+0x90": "qword: hi32 = instance_size (lo32 0xFFFF on classes)",
+    "+0xA0": "qword: lo32 0xFFFFFFFF, hi32 = static_fields_size",
+    "+0xB0": "u32 flags (0x00100001 on LocalPlayerDataStore / UIUtil / SystemManager / DataStoreManager)"
+   },
+   "live_classes": [
+    {
+     "td": 27215,
+     "class": "GameBase.LocalPlayerDataStore",
+     "class_ptr": "0x7fe2bf0e8f80",
+     "magic": "0x434f446d",
+     "static_fields_ptr": "0x7fe2ce624c80",
+     "header_instance_size": 960,
+     "table_instance_size": 960,
+     "header_static_fields_size": 80,
+     "table_static_fields_size": 80,
+     "flags": "0x100001",
+     "match": true
+    },
+    {
+     "td": 24229,
+     "class": "GameUI.UIUtil",
+     "class_ptr": "0x7fe2bda59f20",
+     "magic": "0x434f446d",
+     "static_fields_ptr": "0x7fe2b6982dc0",
+     "header_instance_size": 224,
+     "table_instance_size": 224,
+     "header_static_fields_size": 344,
+     "table_static_fields_size": 344,
+     "flags": "0x100001",
+     "match": true
+    },
+    {
+     "td": 23166,
+     "class": "GameEngine.SystemManager",
+     "class_ptr": "0x7fe2bda544e8",
+     "magic": "0x434f446d",
+     "static_fields_ptr": "0x7fe2ce9cc6c0",
+     "header_instance_size": 64,
+     "table_instance_size": 64,
+     "header_static_fields_size": 16,
+     "table_static_fields_size": 16,
+     "flags": "0x100001",
+     "match": true
+    },
+    {
+     "td": 21303,
+     "class": "GameEngine.DataStoreManager",
+     "class_ptr": "0x7fe2bf1b7648",
+     "magic": "0x434f446d",
+     "static_fields_ptr": "0x0",
+     "header_instance_size": 2624,
+     "table_instance_size": 2624,
+     "header_static_fields_size": 0,
+     "table_static_fields_size": 0,
+     "flags": "0x100001",
+     "match": true
+    }
+   ],
+   "descriptor_holder_class": {
+    "ptr": "0x7fe2bf1b7808",
+    "magic": "0x434f446d",
+    "instance_size": 32,
+    "static_fields_size": 64,
+    "flags": "0x100081",
+    "static_fields_ptr": "0x7fe2ced66a00"
+   }
+  },
+  "descriptor_chain": {
+   "trigger": "PushManager.get_LocalPlayerDS @ RVA 0x8063100 (methodIndex 201950): ldr x1,[base+0x10495DD0]; bl 0x73F2E30; if non-null b 0x7117D74",
+   "helper_rva": "0x73F2E30",
+   "usage_dest": 58376,
+   "steps": [
+    {
+     "step": "usage 58376 slot",
+     "rva": "0x10495DD0",
+     "live": "0x7fe2bf835990",
+     "meaning": "Il2CppMethodRef descriptor for 'get_Instance'"
+    },
+    {
+     "step": "desc+0x10",
+     "rva": null,
+     "live": "get_Instance",
+     "meaning": "name string (metadata string 'get_Instance')"
+    },
+    {
+     "step": "desc+0x18",
+     "rva": null,
+     "live": "0x7fe2bf1b7808",
+     "meaning": "holder class pointer"
+    },
+    {
+     "step": "class+0x78",
+     "rva": null,
+     "live": "0x7fe2ced66a00",
+     "meaning": "static_fields"
+    },
+    {
+     "step": "*static_fields",
+     "rva": null,
+     "live": "0x7fe2ce5a9000",
+     "meaning": "DataStoreManager instance (klass 0x7fe2bf1b7648, TD 21303)"
+    },
+    {
+     "step": "instance+0x70",
+     "rva": null,
+     "live": "0x7fe2ce5f4a80",
+     "meaning": "LocalPlayerDataStore instance (klass == usage 21528 class; fieldOffsets[21303][10]=0x70)"
+    }
+   ],
+   "descriptor_qwords": {
+    "0x00": "0x7fe2d78f2e30",
+    "0x08": "0x7fe2d45b98bc",
+    "0x10": "0x7fe2c6e6255e",
+    "0x18": "0x7fe2bf1b7808",
+    "0x20": "0x7fe2bf8359e8",
+    "0x28": "0x7fe2cd757208",
+    "0x30": "0x7fe2c8005cd6",
+    "0x38": "0x0",
+    "0x40": "0x7fe2bdad9888"
+   },
+   "lpds_instance_klass_matches_usage21528": true
+  },
+  "lpds_fields": {
+   "class": "GameBase.LocalPlayerDataStore",
+   "type_def": 27215,
+   "byval_type_index": "0x2BA17",
+   "byref_type_index": "0x331FC",
+   "instance_size": 960,
+   "static_fields_size": 80,
+   "sizes_table_rva": "0x78e5ac",
+   "field_offsets_table_rva": "0x78e5bc",
+   "fields": [
+    {
+     "name": "m_CountryId",
+     "offset": "0x38",
+     "type": "int32",
+     "type_index": "0x2196C",
+     "evidence": "fieldOffsets[27215][8]=56; live u32",
+     "live": 0
+    },
+    {
+     "name": "m_LocalPlayerGender",
+     "offset": "0x60",
+     "type": "int32",
+     "type_index": "0x2196C",
+     "evidence": "getter @0x7F2A418 (ldr w0,[x0,#0x60]); fieldOffsets[27215][17]=96",
+     "live": 0
+    },
+    {
+     "name": "m_PlayerNickName",
+     "offset": "0x68",
+     "type": "string",
+     "type_index": "0x219B1",
+     "evidence": "fieldOffsets[27215][18]=104; live string object",
+     "live": "1SamiKern1AaKT",
+     "live_ptr": "0x7fe2a4cbf1c0"
+    },
+    {
+     "name": "m_PlayerSocialName",
+     "offset": "0x70",
+     "type": "string",
+     "type_index": "0x219B1",
+     "evidence": "fieldOffsets[27215][19]=112",
+     "live": null,
+     "live_ptr": "0x0"
+    },
+    {
+     "name": "m_PlayerId",
+     "offset": "0x78",
+     "type": "uint64",
+     "type_index": "0x220CD",
+     "getter_rva": "0x7F26E1C",
+     "evidence": "getter @0x7F26E1C (ldr x0,[x0,#0x78]); fieldOffsets[27215][20]=120",
+     "live": 9044546765181615931,
+     "live_hex": "0x7d84af5ce50eff3b"
+    },
+    {
+     "name": "m_PlayerGuid",
+     "offset": "0x208",
+     "type": "uint64",
+     "type_index": "0x220CD",
+     "getter_rva": "0x7F2AA8C",
+     "evidence": "getter @0x7F2AA8C (ldr x0,[x0,#0x208]); fieldOffsets[27215][99]=520",
+     "live": 7721386650911881167,
+     "live_hex": "0x6b27e03fd50bb7cf"
+    },
+    {
+     "name": "<CoreUserID>k__BackingField",
+     "offset": "0x220",
+     "type": "uint64",
+     "type_index": "0x220CD",
+     "getter_rva": "0x7F2AABC",
+     "evidence": "getter @0x7F2AABC (ldr x0,[x0,#0x220]); fieldOffsets[27215][102]=544",
+     "live": 9044546765181615931,
+     "live_hex": "0x7d84af5ce50eff3b"
+    },
+    {
+     "name": "m_PlayerCountryId",
+     "offset": "0x228",
+     "type": "int32",
+     "type_index": "0x2196C",
+     "evidence": "fieldOffsets[27215][103]=552; live i32",
+     "live": 356
+    },
+    {
+     "name": "m_CurrentLoginCountryId",
+     "offset": "0x22C",
+     "type": "int32",
+     "type_index": "0x2196C",
+     "evidence": "fieldOffsets[27215][104]=556; live i32",
+     "live": 356
+    },
+    {
+     "name": "m_CachedPlayerId",
+     "offset": "0x230",
+     "type": "string",
+     "type_index": "0x219B1",
+     "evidence": "fieldOffsets[27215][105]=560; live string object",
+     "live": "9044546765181615931",
+     "live_ptr": "0x7fe2a50d7f00"
+    },
+    {
+     "name": "m_CachedCurrentLoginCountryId",
+     "offset": "0x238",
+     "type": "int32 (genericinst static type)",
+     "type_index": "0x23F34",
+     "evidence": "fieldOffsets[27215][106]=568; live i32 356; static type 0x23F34 is kind 0x15 GENERICINST ptr 0x7fe2e01f2b68",
+     "live": 356
+    },
+    {
+     "name": "m_GameOpenID",
+     "offset": "0x330",
+     "type": "string",
+     "type_index": "0x219B1",
+     "getter_rva": "0x7F3038C",
+     "setter_rva": "0x7F30394",
+     "evidence": "getter @0x7F3038C (ldr x0,[x0,#0x330]); fieldOffsets[27215][154]=816; runtime-decrypted code",
+     "live": "",
+     "live_ptr": "0x7fe2bdd5b8a0"
+    }
+   ]
+  },
+  "uiutil_chain": {
+   "class": "GameUI.UIUtil",
+   "type_def": 24229,
+   "byval_type_index": "0x311D8",
+   "class_ptr": "0x7fe2bda59f20",
+   "static_fields": "0x7fe2b6982dc0",
+   "instance": "0x7fe2ce9c6c40",
+   "instance_klass_matches": true,
+   "m_LocalPlayerDS_offset": "0x28",
+   "field_offsets_index": 10,
+   "m_LocalPlayerDS_value": "0x0",
+   "note": "fieldOffsets[24229][10]=40=0x28, type TD 27215; value is null this run (UI still pre-login), reachable via DataStoreManager instead"
+  },
+  "systemmanager": {
+   "class": "GameEngine.SystemManager",
+   "type_def": 23166,
+   "byval_type_index": "0x30703",
+   "class_ptr": "0x7fe2bda544e8",
+   "static_fields": "0x7fe2ce9cc6c0",
+   "instance": "0x7fe2ce5a6f00",
+   "instance_klass_matches": true
+  },
+  "method_pointers": {
+   "table_rva": "0xF4C9848",
+   "count": 485895,
+   "source": "CodeRegistration+0x00/+0x08 (live count 485895, ptr base+0xF4C9848)",
+   "entry_formula": "*(base+0xF4C9848+methodIndex*8) = relocated code pointer",
+   "methods": [
+    {
+     "name": "LocalPlayerDataStore..ctor",
+     "method_index": 190114,
+     "slot_rva": "0xf63cd58",
+     "rva": "0x7f265a8",
+     "live_ptr": "0x7fe2d84265a8",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.InitializeDataStore",
+     "method_index": 190116,
+     "slot_rva": "0xf63cd68",
+     "rva": "0x7f26c30",
+     "live_ptr": "0x7fe2d8426c30",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.get_PlayerId",
+     "method_index": 190311,
+     "slot_rva": "0xf63d380",
+     "rva": "0x7f26e1c",
+     "live_ptr": "0x7fe2d8426e1c",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.set_PlayerId",
+     "method_index": 190312,
+     "slot_rva": "0xf63d388",
+     "rva": "0x7f2a860",
+     "live_ptr": "0x7fe2d842a860",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.get_PlayerGuid",
+     "method_index": 190313,
+     "slot_rva": "0xf63d390",
+     "rva": "0x7f2aa8c",
+     "live_ptr": "0x7fe2d842aa8c",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.get_CoreUserID",
+     "method_index": 190319,
+     "slot_rva": "0xf63d3c0",
+     "rva": "0x7f2aabc",
+     "live_ptr": "0x7fe2d842aabc",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.get_CachedPlayerId",
+     "method_index": 190325,
+     "slot_rva": "0xf63d3f0",
+     "rva": "0x7f2aba8",
+     "live_ptr": "0x7fe2d842aba8",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.get_LocalPlayerGender",
+     "method_index": 190287,
+     "slot_rva": "0xf63d2c0",
+     "rva": "0x7f2a418",
+     "live_ptr": "0x7fe2d842a418",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore.get_GameOpenID",
+     "method_index": 190454,
+     "slot_rva": "0xf63d7f8",
+     "rva": "0x7f3038c",
+     "live_ptr": "0x7fe2d843038c",
+     "file_bytes_match": false
+    },
+    {
+     "name": "LocalPlayerDataStore.set_GameOpenID",
+     "method_index": 190455,
+     "slot_rva": "0xf63d800",
+     "rva": "0x7f30394",
+     "live_ptr": "0x7fe2d8430394",
+     "file_bytes_match": false
+    },
+    {
+     "name": "LocalPlayerDataStore.GetPlayerAreaId",
+     "method_index": 190532,
+     "slot_rva": "0xf63da68",
+     "rva": "0x7f36e4c",
+     "live_ptr": "0x7fe2d8436e4c",
+     "file_bytes_match": true
+    },
+    {
+     "name": "LocalPlayerDataStore._LBP_InitializeDataStore",
+     "method_index": 190542,
+     "slot_rva": "0xf63dab8",
+     "rva": "0x7f37474",
+     "live_ptr": "0x7fe2d8437474",
+     "file_bytes_match": true
+    },
+    {
+     "name": "DataStoreManager.get_LocalPlayerDataStore",
+     "method_index": 230995,
+     "slot_rva": "0xf68cae0",
+     "rva": "0x7117d74",
+     "live_ptr": "0x7fe2d7617d74",
+     "file_bytes_match": true
+    },
+    {
+     "name": "PushManager.get_Instance",
+     "method_index": 201949,
+     "slot_rva": "0xf653f30",
+     "rva": "0x806305c",
+     "live_ptr": "0x7fe2d856305c",
+     "file_bytes_match": true
+    },
+    {
+     "name": "PushManager.get_LocalPlayerDS",
+     "method_index": 201950,
+     "slot_rva": "0xf653f38",
+     "rva": "0x8063100",
+     "live_ptr": "0x7fe2d8563100",
+     "file_bytes_match": true
+    },
+    {
+     "name": "UIUtil.get_LocalPlayerDS",
+     "method_index": 318046,
+     "slot_rva": "0xf736b38",
+     "rva": "0x7768c80",
+     "live_ptr": "0x7fe2d7c68c80",
+     "file_bytes_match": true
+    }
+   ],
+   "runtime_decrypted_code": {
+    "note": "file bytes differ from live bytes in exactly these functions (runtime decryption); RVAs above are live-valid",
+    "functions": [
+     {
+      "name": "helper 0x73F2E30",
+      "rva": "0x73F2E30",
+      "file_match": false
+     },
+     {
+      "name": "LocalPlayerDataStore.get_GameOpenID",
+      "rva": "0x7F3038C",
+      "file_match": false
+     },
+     {
+      "name": "LocalPlayerDataStore.set_GameOpenID",
+      "rva": "0x7F30394",
+      "file_match": false
+     }
+    ]
+   }
+  }
+ },
+ "runtime_values_this_run": {
+  "base": "0x7fe2d0500000",
+  "pid": 19547,
+  "LocalPlayerDataStore_class": "0x7fe2bf0e8f80",
+  "LocalPlayerDataStore_static_fields": "0x7fe2ce624c80",
+  "LocalPlayerDataStore_instance": "0x7fe2ce5f4a80",
+  "DataStoreManager_class": "0x7fe2bf1b7648",
+  "DataStoreManager_instance": "0x7fe2ce5a9000",
+  "descriptor_get_Instance": "0x7fe2bf835990",
+  "descriptor_class": "0x7fe2bf1b7808",
+  "descriptor_class_static_fields": "0x7fe2ced66a00",
+  "UIUtil_class": "0x7fe2bda59f20",
+  "UIUtil_instance": "0x7fe2ce9c6c40",
+  "UIUtil_m_LocalPlayerDS_at_0x28": "0x0",
+  "SystemManager_class": "0x7fe2bda544e8",
+  "SystemManager_instance": "0x7fe2ce5a6f00",
+  "lpds": {
+   "m_PlayerNickName": "1SamiKern1AaKT",
+   "m_PlayerSocialName": null,
+   "m_PlayerId": 9044546765181615931,
+   "m_PlayerId_hex": "0x7d84af5ce50eff3b",
+   "m_PlayerGuid": 7721386650911881167,
+   "m_PlayerGuid_hex": "0x6b27e03fd50bb7cf",
+   "CoreUserID": 9044546765181615931,
+   "CoreUserID_hex": "0x7d84af5ce50eff3b",
+   "m_CachedPlayerId": "9044546765181615931",
+   "m_GameOpenID": "",
+   "m_LocalPlayerGender": 0,
+   "m_CountryId": 0,
+   "m_PlayerCountryId": 356,
+   "m_CurrentLoginCountryId": 356,
+   "m_CachedCurrentLoginCountryId": 356
+  }
+ },
+ "static_cross_check": {
+  "metadata_registration_live_vs_file": true,
+  "code_registration_live_vs_file": true,
+  "method_bytes_file_vs_live": {
+   "checked": 16,
+   "match": 14,
+   "mismatch": [
+    "LocalPlayerDataStore.get_GameOpenID",
+    "LocalPlayerDataStore.set_GameOpenID"
+   ],
+   "note": "mismatches are the runtime-decrypted functions listed under method_pointers.runtime_decrypted_code"
+  },
+  "helper_73F2E30_file_vs_live": {
+   "match": false,
+   "live_first32": "ff0301d1fe0b00f9f65702a9f44f03a9949104d0f30301aa888a7939a8000037",
+   "file_first32": "96bff2a7769b9eaa563c9a0e963bd327169b9eaaf6bc9b0fea0a9a0e0afca80f"
+  },
+  "class_header_vs_size_table": [
+   {
+    "td": 27215,
+    "class": "GameBase.LocalPlayerDataStore",
+    "class_ptr": "0x7fe2bf0e8f80",
+    "magic": "0x434f446d",
+    "static_fields_ptr": "0x7fe2ce624c80",
+    "header_instance_size": 960,
+    "table_instance_size": 960,
+    "header_static_fields_size": 80,
+    "table_static_fields_size": 80,
+    "flags": "0x100001",
+    "match": true
+   },
+   {
+    "td": 24229,
+    "class": "GameUI.UIUtil",
+    "class_ptr": "0x7fe2bda59f20",
+    "magic": "0x434f446d",
+    "static_fields_ptr": "0x7fe2b6982dc0",
+    "header_instance_size": 224,
+    "table_instance_size": 224,
+    "header_static_fields_size": 344,
+    "table_static_fields_size": 344,
+    "flags": "0x100001",
+    "match": true
+   },
+   {
+    "td": 23166,
+    "class": "GameEngine.SystemManager",
+    "class_ptr": "0x7fe2bda544e8",
+    "magic": "0x434f446d",
+    "static_fields_ptr": "0x7fe2ce9cc6c0",
+    "header_instance_size": 64,
+    "table_instance_size": 64,
+    "header_static_fields_size": 16,
+    "table_static_fields_size": 16,
+    "flags": "0x100001",
+    "match": true
+   },
+   {
+    "td": 21303,
+    "class": "GameEngine.DataStoreManager",
+    "class_ptr": "0x7fe2bf1b7648",
+    "magic": "0x434f446d",
+    "static_fields_ptr": "0x0",
+    "header_instance_size": 2624,
+    "table_instance_size": 2624,
+    "header_static_fields_size": 0,
+    "table_static_fields_size": 0,
+    "flags": "0x100001",
+    "match": true
+   }
+  ],
+  "sizes_table_rows": [
+   {
+    "td": 27215,
+    "slot_rva": "0x101d4540",
+    "live_ptr": "0x7fe2d0c8e5ac",
+    "ptr_rva": "0x78e5ac",
+    "file_ptr": "0x78E5AC",
+    "match": true,
+    "values": [
+     960,
+     -1,
+     80,
+     0
+    ]
+   },
+   {
+    "td": 21303,
+    "slot_rva": "0x101c8c80",
+    "live_ptr": "0x7fe2d0c4cba0",
+    "ptr_rva": "0x74cba0",
+    "file_ptr": "0x74CBA0",
+    "match": true,
+    "values": [
+     2624,
+     -1,
+     0,
+     0
+    ]
+   },
+   {
+    "td": 24229,
+    "slot_rva": "0x101ce7f0",
+    "live_ptr": "0x7fe2d0c6e0f4",
+    "ptr_rva": "0x76e0f4",
+    "file_ptr": "0x76E0F4",
+    "match": true,
+    "values": [
+     224,
+     -1,
+     344,
+     0
+    ]
+   },
+   {
+    "td": 23166,
+    "slot_rva": "0x101cc6b8",
+    "live_ptr": "0x7fe2d0c5d500",
+    "ptr_rva": "0x75d500",
+    "file_ptr": "0x75D500",
+    "match": true,
+    "values": [
+     64,
+     -1,
+     16,
+     0
+    ]
+   }
+  ],
+  "field_offsets_table_rows": [
+   {
+    "td": 27215,
+    "slot_rva": "0x1016c628",
+    "live_ptr": "0x7fe2d0c8e5bc",
+    "ptr_rva": "0x78e5bc",
+    "file_ptr": "0x78E5BC",
+    "match": true,
+    "first16": [
+     24,
+     28,
+     32,
+     36,
+     40,
+     44,
+     48,
+     52,
+     56,
+     60,
+     64,
+     72,
+     76,
+     80,
+     84,
+     88
+    ]
+   },
+   {
+    "td": 21303,
+    "slot_rva": "0x10160d68",
+    "live_ptr": "0x7fe2d0c4cbb0",
+    "ptr_rva": "0x74cbb0",
+    "file_ptr": "0x74CBB0",
+    "match": true,
+    "first16": [
+     32,
+     40,
+     48,
+     56,
+     64,
+     72,
+     80,
+     88,
+     96,
+     104,
+     112,
+     120,
+     128,
+     136,
+     144,
+     152
+    ]
+   },
+   {
+    "td": 24229,
+    "slot_rva": "0x101668d8",
+    "live_ptr": "0x7fe2d0c6e104",
+    "ptr_rva": "0x76e104",
+    "file_ptr": "0x76E104",
+    "match": true,
+    "first16": [
+     0,
+     8,
+     12,
+     16,
+     20,
+     24,
+     16,
+     28,
+     24,
+     32,
+     40,
+     48,
+     56,
+     32,
+     48,
+     64
+    ]
+   },
+   {
+    "td": 23166,
+    "slot_rva": "0x101647a0",
+    "live_ptr": "0x7fe2d0c5d510",
+    "ptr_rva": "0x75d510",
+    "file_ptr": "0x75D510",
+    "match": true,
+    "first16": [
+     0,
+     16,
+     24,
+     32,
+     40,
+     48,
+     56,
+     8,
+     24,
+     -1,
+     8,
+     0,
+     0,
+     16,
+     20,
+     4
+    ]
+   }
+  ],
+  "types_table_rows": {
+   "checked": 11,
+   "match": 11,
+   "rows": [
+    {
+     "type_index": "0x2ba17",
+     "live_ptr": "0x7fe2d0a1b2b0",
+     "ptr_rva": "0x51b2b0",
+     "file_ptr": "0x51B2B0",
+     "match": true,
+     "raw16": "4f6a0000000000000000120000000000"
+    },
+    {
+     "type_index": "0x311d8",
+     "live_ptr": "0x7fe2d0a85b20",
+     "ptr_rva": "0x585b20",
+     "file_ptr": "0x585B20",
+     "match": true,
+     "raw16": "a55e0000000000000000120000000000"
+    },
+    {
+     "type_index": "0x2ba47",
+     "live_ptr": "0x7fe2d0a411a0",
+     "ptr_rva": "0x5411a0",
+     "file_ptr": "0x5411A0",
+     "match": true,
+     "raw16": "003c0000000000000000120000000000"
+    },
+    {
+     "type_index": "0x30703",
+     "live_ptr": "0x7fe2d0a7d3f0",
+     "ptr_rva": "0x57d3f0",
+     "file_ptr": "0x57D3F0",
+     "match": true,
+     "raw16": "7e5a0000000000000000120000000000"
+    },
+    {
+     "type_index": "0x220cd",
+     "live_ptr": "0x7fe2d0962f70",
+     "ptr_rva": "0x462f70",
+     "file_ptr": "0x462F70",
+     "match": true,
+     "raw16": "110000000000000001000b0000000000"
+    },
+    {
+     "type_index": "0x2196c",
+     "live_ptr": "0x7fe2d09629a0",
+     "ptr_rva": "0x4629a0",
+     "file_ptr": "0x4629A0",
+     "match": true,
+     "raw16": "05000000000000000100080000000000"
+    },
+    {
+     "type_index": "0x219b1",
+     "live_ptr": "0x7fe2d09632b0",
+     "ptr_rva": "0x4632b0",
+     "file_ptr": "0x4632B0",
+     "match": true,
+     "raw16": "1b0000000000000001000e0000000000"
+    },
+    {
+     "type_index": "0x23f34",
+     "live_ptr": "0x7fe2df591318",
+     "ptr_rva": "0xf091318",
+     "file_ptr": "0xF091318",
+     "match": true,
+     "raw16": "682b1fe0e27f00000100150000000000"
+    },
+    {
+     "type_index": "0x2bb58",
+     "live_ptr": "0x7fe2d0a1b2c0",
+     "ptr_rva": "0x51b2c0",
+     "file_ptr": "0x51B2C0",
+     "match": true,
+     "raw16": "4f6a0000000000000100120000000000"
+    },
+    {
+     "type_index": "0x2ba49",
+     "live_ptr": "0x7fe2d0a411c0",
+     "ptr_rva": "0x5411c0",
+     "file_ptr": "0x5411C0",
+     "match": true,
+     "raw16": "003c0000000000001100120000000000"
+    },
+    {
+     "type_index": "0x55c3",
+     "live_ptr": "0x7fe2df5db608",
+     "ptr_rva": "0xf0db608",
+     "file_ptr": "0xF0DB608",
+     "match": true,
+     "raw16": "886627e0e27f00000000150000000000"
+    }
+   ]
+  },
+  "field_offsets_row_index_check": [
+   {
+    "index": 8,
+    "field": "m_CountryId",
+    "offset": "0x38",
+    "table_value": 56,
+    "match": true
+   },
+   {
+    "index": 17,
+    "field": "m_LocalPlayerGender",
+    "offset": "0x60",
+    "table_value": 96,
+    "match": true
+   },
+   {
+    "index": 18,
+    "field": "m_PlayerNickName",
+    "offset": "0x68",
+    "table_value": 104,
+    "match": true
+   },
+   {
+    "index": 19,
+    "field": "m_PlayerSocialName",
+    "offset": "0x70",
+    "table_value": 112,
+    "match": true
+   },
+   {
+    "index": 20,
+    "field": "m_PlayerId",
+    "offset": "0x78",
+    "table_value": 120,
+    "match": true
+   },
+   {
+    "index": 99,
+    "field": "m_PlayerGuid",
+    "offset": "0x208",
+    "table_value": 520,
+    "match": true
+   },
+   {
+    "index": 102,
+    "field": "<CoreUserID>k__BackingField",
+    "offset": "0x220",
+    "table_value": 544,
+    "match": true
+   },
+   {
+    "index": 103,
+    "field": "m_PlayerCountryId",
+    "offset": "0x228",
+    "table_value": 552,
+    "match": true
+   },
+   {
+    "index": 104,
+    "field": "m_CurrentLoginCountryId",
+    "offset": "0x22C",
+    "table_value": 556,
+    "match": true
+   },
+   {
+    "index": 105,
+    "field": "m_CachedPlayerId",
+    "offset": "0x230",
+    "table_value": 560,
+    "match": true
+   },
+   {
+    "index": 106,
+    "field": "m_CachedCurrentLoginCountryId",
+    "offset": "0x238",
+    "table_value": 568,
+    "match": true
+   },
+   {
+    "index": 154,
+    "field": "m_GameOpenID",
+    "offset": "0x330",
+    "table_value": 816,
+    "match": true
+   }
+  ],
+  "datastore_manager_row_check": {
+   "td": 21303,
+   "index": 10,
+   "field": "mLocalPlayerDataStore",
+   "table_value": 112,
+   "offset": "0x70",
+   "match": true
+  },
+  "uiutil_row_check": {
+   "td": 24229,
+   "index": 10,
+   "field": "m_LocalPlayerDS",
+   "table_value": 40,
+   "offset": "0x28",
+   "match": true
+  },
+  "cached_player_id_equals_decimal_player_id": true,
+  "runtime_decrypted_data_row": {
+   "td": 15360,
+   "sizes_rva": "0x700BF4",
+   "field_offsets_rva": "0x700C04",
+   "note": "static file bytes at this row are obfuscated (0x9E9E9E9E pattern); live memory reads decoded [16,-1,8,0]; not used by the chain",
+   "live_sizes": [
+    16,
+    -1,
+    8,
+    0
+   ],
+   "type_entries_obfuscated_in_file": {
+    "0x2BA47": {
+     "file_raw": "9ea29e9e9e9e9e9e9e9e8c9e9e9e9e9e",
+     "live_raw": "003c0000000000000000120000000000",
+     "decoded": "kind 0x12 CLASS, data 15360 (GameBase.PushManager)"
+    },
+    "0x2BA49": {
+     "file_raw": "9ea29e9e9e9e9e9e8f9e8c9e9e9e9e9e",
+     "live_raw": "003c0000000000001100120000000000",
+     "decoded": "kind 0x12 CLASS, data 15360, w2 extra low byte 0x11"
+    }
+   }
+  }
+ },
+ "modules": [
+  {
+   "i": 0,
+   "name": "mscorlib.dll",
+   "type_start": 0,
+   "type_count": 943,
+   "type_start_hex": "0x0",
+   "type_count_hex": "0x3AF"
+  },
+  {
+   "i": 1,
+   "name": "System.dll",
+   "type_start": 943,
+   "type_count": 425,
+   "type_start_hex": "0x3AF",
+   "type_count_hex": "0x1A9"
+  },
+  {
+   "i": 2,
+   "name": "Mono.Security.dll",
+   "type_start": 1368,
+   "type_count": 123,
+   "type_start_hex": "0x558",
+   "type_count_hex": "0x7B"
+  },
+  {
+   "i": 3,
+   "name": "System.Core.dll",
+   "type_start": 1491,
+   "type_count": 95,
+   "type_start_hex": "0x5D3",
+   "type_count_hex": "0x5F"
+  },
+  {
+   "i": 4,
+   "name": "UnityEngine.dll",
+   "type_start": 1586,
+   "type_count": 746,
+   "type_start_hex": "0x632",
+   "type_count_hex": "0x2EA"
+  },
+  {
+   "i": 5,
+   "name": "System.Xml.dll",
+   "type_start": 2332,
+   "type_count": 318,
+   "type_start_hex": "0x91C",
+   "type_count_hex": "0x13E"
+  },
+  {
+   "i": 6,
+   "name": "UnityEngine.UI.dll",
+   "type_start": 2650,
+   "type_count": 173,
+   "type_start_hex": "0xA5A",
+   "type_count_hex": "0xAD"
+  },
+  {
+   "i": 7,
+   "name": "ICSharpCode.SharpZipLib.dll",
+   "type_start": 2823,
+   "type_count": 90,
+   "type_start_hex": "0xB07",
+   "type_count_hex": "0x5A"
+  },
+  {
+   "i": 8,
+   "name": "PandoraLogger.dll",
+   "type_start": 2913,
+   "type_count": 3,
+   "type_start_hex": "0xB61",
+   "type_count_hex": "0x3"
+  },
+  {
+   "i": 9,
+   "name": "System.Runtime.Serialization.dll",
+   "type_start": 2916,
+   "type_count": 4,
+   "type_start_hex": "0xB64",
+   "type_count_hex": "0x4"
+  },
+  {
+   "i": 10,
+   "name": "sharedRuntime.dll",
+   "type_start": 2920,
+   "type_count": 27,
+   "type_start_hex": "0xB68",
+   "type_count_hex": "0x1B"
+  },
+  {
+   "i": 11,
+   "name": "KdTreeLib.dll",
+   "type_start": 2947,
+   "type_count": 17,
+   "type_start_hex": "0xB83",
+   "type_count_hex": "0x11"
+  },
+  {
+   "i": 12,
+   "name": "Newtonsoft.Json.dll",
+   "type_start": 2964,
+   "type_count": 261,
+   "type_start_hex": "0xB94",
+   "type_count_hex": "0x105"
+  },
+  {
+   "i": 13,
+   "name": "PlayMaker.dll",
+   "type_start": 3225,
+   "type_count": 129,
+   "type_start_hex": "0xC99",
+   "type_count_hex": "0x81"
+  },
+  {
+   "i": 14,
+   "name": "Poly2Tri.dll",
+   "type_start": 3354,
+   "type_count": 29,
+   "type_start_hex": "0xD1A",
+   "type_count_hex": "0x1D"
+  },
+  {
+   "i": 15,
+   "name": "usequencerRuntime.dll",
+   "type_start": 3383,
+   "type_count": 63,
+   "type_start_hex": "0xD37",
+   "type_count_hex": "0x3F"
+  },
+  {
+   "i": 16,
+   "name": "websocket-sharp.dll",
+   "type_start": 3446,
+   "type_count": 64,
+   "type_start_hex": "0xD76",
+   "type_count_hex": "0x40"
+  },
+  {
+   "i": 17,
+   "name": "zlib.net.dll",
+   "type_start": 3510,
+   "type_count": 26,
+   "type_start_hex": "0xDB6",
+   "type_count_hex": "0x1A"
+  },
+  {
+   "i": 18,
+   "name": "Assembly-CSharp-firstpass.dll",
+   "type_start": 3536,
+   "type_count": 5735,
+   "type_start_hex": "0xDD0",
+   "type_count_hex": "0x1667"
+  },
+  {
+   "i": 19,
+   "name": "Assembly-CSharp.dll",
+   "type_start": 9271,
+   "type_count": 43948,
+   "type_start_hex": "0x2437",
+   "type_count_hex": "0xABAC"
+  }
+ ],
+ "evidence": {
+  "raw_live_attach": "raw_live_attach.json",
+  "maps_lines": 19,
+  "metadata_maps_lines": 1,
+  "maps_total": 4806,
+  "probe_duration_ms": 1260,
+  "class_head_hexdump_lpds": "6d444f43c301000250bd3a009ff76980d9884380805fb601805fb6010000000060674c00c46a1c83d8c122020000000000000000a8e8220238db22024061b60160b123023061b60100000000000000000000000000000000b0b2a1d0e27f0000d0b2a1d0e27f000000000000000000000000000000000000804c62cee27f000001000000010000000000000000000000ffff0000c0030000c003000000000000ffffffff5000000000000000ffffffff01001000ae01a200cb0000000c000e0001000100000003010008005279000000e829e7dae27f0000002f99bde27f00001c0bdbdae27f0000b02f99bde27f0000e474dedae27f0000083099bde27f0000082ae7dae27f0000103199bde27f0000",
+  "class_head_hexdump_dsm": "6d444f43ee00000650bd3a0040b769807f463e804846c3014846c301000000000848c30144331583f889160200000000f8185a02e80b160210535a020000000068c02202f049c30100000000000000000000000000000000306097d0e27f0000406097d0e27f000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffff0000400a0000400a000000000000ffffffff0000000000000000ffffffff010010005b013f014401000001000f0000000100000003010008005258000000e829e7dae27f0000002f99bde27f00001c0bdbdae27f0000b02f99bde27f0000e474dedae27f0000083099bde27f0000483b8fd7e27f000078f07abfe27f0000",
+  "descriptor_head_hexdump": "302e8fd7e27f0000bc985bd4e27f00005e25e6c6e27f000008781bbfe27f0000e85983bfe27f0000087275cde27f0000d65c00c8e27f000000000000000000008898adbde27f0000",
+  "lpds_instance_head_hexdump": "808f0ebfe27f00000000000000000000e0685ecee27f000000000000000000000000000000000000000000000000000000000000000000000000000000000000204d5ecee27f00000000000000000000000000000000000000000000000000000000000000000000c0f1cba4e27f000000000000000000003bff0ee55caf847d2800000000000000010000000000000000000000000000000000000000000000d04c5ecee27f0000e0798fb4e27f0000c0798fb4e27f000080798fb4e27f00000100000000000000000000000000000000000000000000000000000000000000fcf6c393a2010000000000000000000000000000000000000000000000000000",
+  "dsm_instance_head_hexdump": "48761bbfe27f00000000000000000000000000000000000000000000000000000000000000000000c0d16186e27f000010bedda2e27f00000000000000000000000000000000000080cdefa2e27f00006099d5cee27f0000b04a478be27f0000e03a608be27f0000f0a0b3b6e27f0000804a5fcee27f00008069bda2e27f00000000000000000000000000000000000000cd80a7e27f0000008074a5e27f0000c06fc18be27f0000000000000000000060c98e8be27f0000d094f1a2e27f000080419aa4e27f000060ece4ace27f00000065efa2e27f0000403e5ecee27f00004055a4a6e27f00000063c9a2e27f00000000000000000000005963cee27f0000"
+ }
+}

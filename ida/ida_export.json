@@ -1,0 +1,543 @@
+{
+ "input_file": "C:\\Users\\91827\\ff-dumper\\input\\libil2cpp.so",
+ "imagebase": "0x0",
+ "function_count": 285703,
+ "segments": [
+  {
+   "name": "LOAD",
+   "start": "0x0",
+   "end": "0x17869a8",
+   "size": 24668584,
+   "perm": 4
+  },
+  {
+   "name": ".gcc_except_table",
+   "start": "0x17869a8",
+   "end": "0x197123c",
+   "size": 2009236,
+   "perm": 4
+  },
+  {
+   "name": "LOAD",
+   "start": "0x197123c",
+   "end": "0x1971240",
+   "size": 4,
+   "perm": 4
+  },
+  {
+   "name": ".rodata",
+   "start": "0x1971240",
+   "end": "0x20794e3",
+   "size": 7373475,
+   "perm": 4
+  },
+  {
+   "name": "LOAD",
+   "start": "0x20794e3",
+   "end": "0x20794e4",
+   "size": 1,
+   "perm": 4
+  },
+  {
+   "name": ".eh_frame_hdr",
+   "start": "0x20794e4",
+   "end": "0x23e1aa0",
+   "size": 3573180,
+   "perm": 4
+  },
+  {
+   "name": ".eh_frame",
+   "start": "0x23e1aa0",
+   "end": "0x31003cc",
+   "size": 13756716,
+   "perm": 4
+  },
+  {
+   "name": ".text",
+   "start": "0x31043cc",
+   "end": "0xa2b3fc8",
+   "size": 119208956,
+   "perm": 5
+  },
+  {
+   "name": "LOAD",
+   "start": "0xa2b3fc8",
+   "end": "0xa2b3fd0",
+   "size": 8,
+   "perm": 5
+  },
+  {
+   "name": ".plt",
+   "start": "0xa2b3fd0",
+   "end": "0xa2b6540",
+   "size": 9584,
+   "perm": 5
+  },
+  {
+   "name": ".data.rel.ro",
+   "start": "0xa2ba540",
+   "end": "0xa597640",
+   "size": 3002624,
+   "perm": 6
+  },
+  {
+   "name": ".fini_array",
+   "start": "0xa597640",
+   "end": "0xa597650",
+   "size": 16,
+   "perm": 6
+  },
+  {
+   "name": "LOAD",
+   "start": "0xa597650",
+   "end": "0xa5978e8",
+   "size": 664,
+   "perm": 6
+  },
+  {
+   "name": ".got",
+   "start": "0xa5978e8",
+   "end": "0xa738490",
+   "size": 1706920,
+   "perm": 6
+  },
+  {
+   "name": ".got.plt",
+   "start": "0xa738490",
+   "end": "0xa739750",
+   "size": 4800,
+   "perm": 6
+  },
+  {
+   "name": ".data",
+   "start": "0xa73d750",
+   "end": "0xae2e780",
+   "size": 7278640,
+   "perm": 6
+  },
+  {
+   "name": "LOAD",
+   "start": "0xae2e780",
+   "end": "0xb07d6e0",
+   "size": 2420576,
+   "perm": 6
+  },
+  {
+   "name": "LOAD",
+   "start": "0xb080000",
+   "end": "0xb083550",
+   "size": 13648,
+   "perm": 5
+  },
+  {
+   "name": "LOAD",
+   "start": "0xb084000",
+   "end": "0xb088000",
+   "size": 16384,
+   "perm": 6
+  },
+  {
+   "name": "LOAD",
+   "start": "0xb088000",
+   "end": "0xb08d695",
+   "size": 22165,
+   "perm": 6
+  },
+  {
+   "name": "LOAD",
+   "start": "0xb090000",
+   "end": "0xb0a16f8",
+   "size": 71416,
+   "perm": 6
+  },
+  {
+   "name": "extern",
+   "start": "0xb0a16f8",
+   "end": "0xb0a2078",
+   "size": 2432,
+   "perm": 0
+  }
+ ],
+ "probe_addrs": {
+  "0xa59cf10": {
+   "qword": "0xaad4360",
+   "bytes": "6043ad0a000000002864b60a00000000"
+  },
+  "0xaad4360": {
+   "qword": "0x20011aa9",
+   "bytes": "a91a012000000000cd1a012000000000"
+  },
+  "0xaad4368": {
+   "qword": "0x20011acd",
+   "bytes": "cd1a012000000000d11a012000000000"
+  },
+  "0xaad4370": {
+   "qword": "0x20011ad1",
+   "bytes": "d11a012000000000d51a012000000000"
+  },
+  "0xae4d44a": {
+   "qword": "0xffffffffffffffff",
+   "bytes": "ffffffffffffffffffffffffffffffff"
+  },
+  "0xae4d456": {
+   "qword": "0xffffffffffffffff",
+   "bytes": "ffffffffffffffffffffffffffffffff"
+  }
+ },
+ "targets": {
+  "COW.GameFacade::GetLocalPlayerUserID": {
+   "start": "0x7800b9c",
+   "end": "0x7800c1c",
+   "name": "sub_7800B9C",
+   "disasm": [
+    "0x7800b9c  STP             X30, X19, [SP,#var_10]!",
+    "0x7800ba0  ADRP            X19, #byte_AE4D44A@PAGE",
+    "0x7800ba4  LDRB            W8, [X19,#byte_AE4D44A@PAGEOFF]",
+    "0x7800ba8  TBNZ            W8, #0, loc_7800BC0",
+    "0x7800bac  ADRP            X0, #off_A59CF10@PAGE",
+    "0x7800bb0  LDR             X0, [X0,#off_A59CF10@PAGEOFF]; off_AAD4360",
+    "0x7800bb4  BL              sub_A1ADEF8",
+    "0x7800bb8  MOV             W8, #1",
+    "0x7800bbc  STRB            W8, [X19,#byte_AE4D44A@PAGEOFF]",
+    "0x7800bc0  MOV             W0, #0x2E6",
+    "0x7800bc4  MOV             X1, XZR",
+    "0x7800bc8  BL              sub_8DE5B88",
+    "0x7800bcc  TBZ             W0, #0, loc_7800BEC",
+    "0x7800bd0  MOV             W0, #0x2E6",
+    "0x7800bd4  MOV             X1, XZR",
+    "0x7800bd8  BL              sub_8DE5C3C",
+    "0x7800bdc  CBZ             X0, loc_7800C18",
+    "0x7800be0  MOV             X1, XZR",
+    "0x7800be4  LDP             X30, X19, [SP+0x10+var_10],#0x10",
+    "0x7800be8  B               sub_89A9BD4",
+    "0x7800bec  ADRP            X19, #off_A59CF10@PAGE",
+    "0x7800bf0  LDR             X19, [X19,#off_A59CF10@PAGEOFF]; off_AAD4360",
+    "0x7800bf4  LDR             X0, [X19]",
+    "0x7800bf8  LDR             W8, [X0,#0xE0]",
+    "0x7800bfc  CBNZ            W8, loc_7800C08",
+    "0x7800c00  BL              sub_A1AE070",
+    "0x7800c04  LDR             X0, [X19]",
+    "0x7800c08  LDR             X8, [X0,#0xB8]",
+    "0x7800c0c  LDR             X0, [X8,#0x58]",
+    "0x7800c10  LDP             X30, X19, [SP+0x10+var_10],#0x10",
+    "0x7800c14  RET",
+    "0x7800c18  BL              sub_A1AE194"
+   ],
+   "calls": [
+    {
+     "at": "0x7800bb4",
+     "target": "0xa1adef8",
+     "name": "sub_A1ADEF8"
+    },
+    {
+     "at": "0x7800bc8",
+     "target": "0x8de5b88",
+     "name": "sub_8DE5B88"
+    },
+    {
+     "at": "0x7800bd8",
+     "target": "0x8de5c3c",
+     "name": "sub_8DE5C3C"
+    },
+    {
+     "at": "0x7800c00",
+     "target": "0xa1ae070",
+     "name": "sub_A1AE070"
+    },
+    {
+     "at": "0x7800c18",
+     "target": "0xa1ae194",
+     "name": "sub_A1AE194"
+    }
+   ],
+   "xrefs_to": [
+    "0x7800b98 loc_7800B98",
+    "0x334a4c8 ",
+    "0x335b310 ",
+    "0x339f92c ",
+    "0x33a8370 ",
+    "0x33a83ac ",
+    "0x33ccc98 ",
+    "0x33ccce0 ",
+    "0x33cd7d4 ",
+    "0x33cd81c ",
+    "0x34e6c28 ",
+    "0x34e6d5c ",
+    "0x34e6dc8 ",
+    "0x34e728c ",
+    "0x34e7308 ",
+    "0x34e7538 ",
+    "0x34e7818 ",
+    "0x34e7c94 ",
+    "0x35e5b3c ",
+    "0x36cf8dc ",
+    "0x36d43f8 ",
+    "0x36d45d4 ",
+    "0x36d4618 ",
+    "0x36d84b4 ",
+    "0x391b8f4 ",
+    "0x3a084d0 ",
+    "0x3a08570 ",
+    "0x3c2d944 ",
+    "0x3c2e928 ",
+    "0x3c2e9cc ",
+    "0x3c32804 ",
+    "0x3c328a8 ",
+    "0x3c32b5c ",
+    "0x3c37724 ",
+    "0x3c377c8 ",
+    "0x3c37a98 ",
+    "0x3c78630 ",
+    "0x3eadfd4 ",
+    "0x3fa354c ",
+    "0x40e9dc8 "
+   ],
+   "pseudocode": "__int64 sub_7800B9C()\n{\n  __int64 v0; // x0\n  _QWORD *v2; // x0\n  __int64 v3; // x0\n\n  if ( (byte_AE4D44A & 1) == 0 )\n  {\n    sub_A1ADEF8(&off_AAD4360);\n    byte_AE4D44A = 1;\n  }\n  if ( (sub_8DE5B88(742, 0) & 1) != 0 )\n  {\n    v0 = sub_8DE5C3C(742, 0);\n    if ( v0 != 0 )\n    {\n      return sub_89A9BD4(v0, 0);\n    }\n    else\n    {\n      v3 = sub_A1AE194();\n      return sub_7800C1C(v3);\n    }\n  }\n  else\n  {\n    v2 = off_AAD4360;\n    if ( *((_DWORD *)off_AAD4360 + 56) == 0 )\n    {\n      sub_A1AE070();\n      v2 = off_AAD4360;\n    }\n    return *(_QWORD *)(v2[23] + 88LL);\n  }\n}\n"
+  },
+  "COW.GameFacade::CurrentLocalPlayerID": {
+   "start": "0x780220c",
+   "end": "0x78023f4",
+   "name": "sub_780220C",
+   "disasm": [
+    "0x780220c  SUB             SP, SP, #0x40",
+    "0x7802210  STP             X30, X21, [SP,#0x40+var_20]",
+    "0x7802214  STP             X20, X19, [SP,#0x40+var_10]",
+    "0x7802218  ADRP            X20, #byte_AE4D456@PAGE",
+    "0x780221c  LDRB            W9, [X20,#byte_AE4D456@PAGEOFF]",
+    "0x7802220  MOV             X19, X8",
+    "0x7802224  TBNZ            W9, #0, loc_7802254",
+    "0x7802228  ADRP            X0, #off_A59CF10@PAGE",
+    "0x780222c  LDR             X0, [X0,#off_A59CF10@PAGEOFF]; off_AAD4360",
+    "0x7802230  BL              sub_A1ADEF8",
+    "0x7802234  ADRP            X0, #off_A59D600@PAGE",
+    "0x7802238  LDR             X0, [X0,#off_A59D600@PAGEOFF]; off_AAD4ED8",
+    "0x780223c  BL              sub_A1ADEF8",
+    "0x7802240  ADRP            X0, #off_A5A1D40@PAGE",
+    "0x7802244  LDR             X0, [X0,#off_A5A1D40@PAGEOFF]; off_AAD8EB0",
+    "0x7802248  BL              sub_A1ADEF8",
+    "0x780224c  MOV             W8, #1",
+    "0x7802250  STRB            W8, [X20,#byte_AE4D456@PAGEOFF]",
+    "0x7802254  MOV             W0, #0x1E0",
+    "0x7802258  MOV             X1, XZR",
+    "0x780225c  BL              sub_8DE5B88",
+    "0x7802260  TBZ             W0, #0, loc_7802290",
+    "0x7802264  MOV             W0, #0x1E0",
+    "0x7802268  MOV             X1, XZR",
+    "0x780226c  BL              sub_8DE5C3C",
+    "0x7802270  CBZ             X0, loc_78023F0",
+    "0x7802274  ADD             X8, SP, #0x40+var_38",
+    "0x7802278  MOV             X1, XZR",
+    "0x780227c  BL              sub_89A3B54",
+    "0x7802280  LDR             X8, [SP,#0x40+var_28]",
+    "0x7802284  LDUR            Q0, [SP,#0x40+var_38]",
+    "0x7802288  STR             X8, [X19,#0x10]",
+    "0x780228c  B               loc_780231C",
+    "0x7802290  ADRP            X20, #off_A59CF10@PAGE",
+    "0x7802294  LDR             X20, [X20,#off_A59CF10@PAGEOFF]; off_AAD4360",
+    "0x7802298  LDR             X8, [X20]",
+    "0x780229c  LDR             W9, [X8,#0xE0]",
+    "0x78022a0  CBNZ            W9, loc_78022B0",
+    "0x78022a4  MOV             X0, X8",
+    "0x78022a8  BL              sub_A1AE070",
+    "0x78022ac  LDR             X8, [X20]",
+    "0x78022b0  LDR             X9, [X8,#0xB8]",
+    "0x78022b4  LDR             X0, [X9]",
+    "0x78022b8  CBZ             X0, loc_78022F0",
+    "0x78022bc  ADRP            X21, #off_A5A1D40@PAGE",
+    "0x78022c0  LDR             X21, [X21,#off_A5A1D40@PAGEOFF]; off_AAD8EB0",
+    "0x78022c4  LDR             X10, [X0]",
+    "0x78022c8  LDR             X9, [X21]",
+    "0x78022cc  LDRB            W12, [X10,#0x130]",
+    "0x78022d0  LDRB            W11, [X9,#0x130]",
+    "0x78022d4  CMP             W12, W11",
+    "0x78022d8  B.CC            loc_78022F0",
+    "0x78022dc  LDR             X10, [X10,#0xC8]",
+    "0x78022e0  ADD             X10, X10, X11,LSL#3",
+    "0x78022e4  LDUR            X10, [X10,#-8]",
+    "0x78022e8  CMP             X10, X9",
+    "0x78022ec  B.EQ            loc_7802330",
+    "0x78022f0  ADRP            X20, #off_A59D600@PAGE",
+    "0x78022f4  LDR             X20, [X20,#off_A59D600@PAGEOFF]; off_AAD4ED8",
+    "0x78022f8  LDR             X0, [X20]",
+    "0x78022fc  LDR             W8, [X0,#0xE0]",
+    "0x7802300  CBNZ            W8, loc_780230C",
+    "0x7802304  BL              sub_A1AE070",
+    "0x7802308  LDR             X0, [X20]",
+    "0x780230c  LDR             X8, [X0,#0xB8]",
+    "0x7802310  LDR             X9, [X8,#0x10]",
+    "0x7802314  LDR             Q0, [X8]",
+    "0x7802318  STR             X9, [X19,#0x10]",
+    "0x780231c  STR             Q0, [X19]",
+    "0x7802320  LDP             X20, X19, [SP,#0x40+var_10]",
+    "0x7802324  LDP             X30, X21, [SP,#0x40+var_20]",
+    "0x7802328  ADD             SP, SP, #0x40 ; '@'",
+    "0x780232c  RET",
+    "0x7802330  LDR             W10, [X8,#0xE0]",
+    "0x7802334  CBNZ            W10, loc_7802354",
+    "0x7802338  MOV             X0, X8",
+    "0x780233c  BL              sub_A1AE070",
+    "0x7802340  LDR             X8, [X20]",
+    "0x7802344  LDR             X8, [X8,#0xB8]",
+    "0x7802348  LDR             X0, [X8]",
+    "0x780234c  CBZ             X0, loc_78023F0",
+    "0x7802350  LDR             X9, [X21]",
+    "0x7802354  LDR             X8, [X0]",
+    "0x7802358  LDRB            W10, [X9,#0x130]",
+    "0x780235c  LDRB            W11, [X8,#0x130]",
+    "0x7802360  CMP             W11, W10",
+    "0x7802364  B.CC            loc_78023F0",
+    "0x7802368  LDR             X8, [X8,#0xC8]",
+    "0x780236c  ADD             X8, X8, X10,LSL#3",
+    "0x7802370  LDUR            X8, [X8,#-8]",
+    "0x7802374  CMP             X8, X9",
+    "0x7802378  B.NE            loc_78023F0",
+    "0x780237c  MOV             X1, XZR",
+    "0x7802380  BL              sub_795F590",
+    "0x7802384  CBZ             X0, loc_78022F0",
+    "0x7802388  LDR             X0, [X20]",
+    "0x780238c  LDR             W8, [X0,#0xE0]",
+    "0x7802390  CBNZ            W8, loc_780239C",
+    "0x7802394  BL              sub_A1AE070",
+    "0x7802398  LDR             X0, [X20]",
+    "0x780239c  LDR             X8, [X0,#0xB8]",
+    "0x78023a0  LDR             X0, [X8]",
+    "0x78023a4  CBZ             X0, loc_78023F0",
+    "0x78023a8  LDR             X9, [X0]",
+    "0x78023ac  LDR             X8, [X21]",
+    "0x78023b0  LDRB            W11, [X9,#0x130]",
+    "0x78023b4  LDRB            W10, [X8,#0x130]",
+    "0x78023b8  CMP             W11, W10",
+    "0x78023bc  B.CC            loc_78023F0",
+    "0x78023c0  LDR             X9, [X9,#0xC8]",
+    "0x78023c4  ADD             X9, X9, X10,LSL#3",
+    "0x78023c8  LDUR            X9, [X9,#-8]",
+    "0x78023cc  CMP             X9, X8",
+    "0x78023d0  B.NE            loc_78023F0",
+    "0x78023d4  MOV             X1, XZR",
+    "0x78023d8  BL              sub_795F590",
+    "0x78023dc  CBZ             X0, loc_78023F0",
+    "0x78023e0  ADD             X8, SP, #0x40+var_38",
+    "0x78023e4  MOV             X1, XZR",
+    "0x78023e8  BL              sub_75E9718",
+    "0x78023ec  B               loc_7802280",
+    "0x78023f0  BL              sub_A1AE194"
+   ],
+   "calls": [
+    {
+     "at": "0x7802230",
+     "target": "0xa1adef8",
+     "name": "sub_A1ADEF8"
+    },
+    {
+     "at": "0x780223c",
+     "target": "0xa1adef8",
+     "name": "sub_A1ADEF8"
+    },
+    {
+     "at": "0x7802248",
+     "target": "0xa1adef8",
+     "name": "sub_A1ADEF8"
+    },
+    {
+     "at": "0x780225c",
+     "target": "0x8de5b88",
+     "name": "sub_8DE5B88"
+    },
+    {
+     "at": "0x780226c",
+     "target": "0x8de5c3c",
+     "name": "sub_8DE5C3C"
+    },
+    {
+     "at": "0x780227c",
+     "target": "0x89a3b54",
+     "name": "sub_89A3B54"
+    },
+    {
+     "at": "0x78022a8",
+     "target": "0xa1ae070",
+     "name": "sub_A1AE070"
+    },
+    {
+     "at": "0x7802304",
+     "target": "0xa1ae070",
+     "name": "sub_A1AE070"
+    },
+    {
+     "at": "0x780233c",
+     "target": "0xa1ae070",
+     "name": "sub_A1AE070"
+    },
+    {
+     "at": "0x7802380",
+     "target": "0x795f590",
+     "name": "sub_795F590"
+    },
+    {
+     "at": "0x7802394",
+     "target": "0xa1ae070",
+     "name": "sub_A1AE070"
+    },
+    {
+     "at": "0x78023d8",
+     "target": "0x795f590",
+     "name": "sub_795F590"
+    },
+    {
+     "at": "0x78023e8",
+     "target": "0x75e9718",
+     "name": "sub_75E9718"
+    },
+    {
+     "at": "0x78023f0",
+     "target": "0xa1ae194",
+     "name": "sub_A1AE194"
+    }
+   ],
+   "xrefs_to": [
+    "0x7802208 loc_7802208",
+    "0x32dd088 ",
+    "0x38f3730 ",
+    "0x38fe148 ",
+    "0x396ce50 ",
+    "0x396d424 ",
+    "0x396d690 ",
+    "0x396d890 ",
+    "0x396de18 ",
+    "0x396e250 ",
+    "0x3973a84 ",
+    "0x3973c1c ",
+    "0x3979730 ",
+    "0x397b4e4 ",
+    "0x397ef48 ",
+    "0x397f288 ",
+    "0x397f3ac ",
+    "0x39816a4 ",
+    "0x3996c94 ",
+    "0x3996cb4 ",
+    "0x39992e8 ",
+    "0x39a3e84 ",
+    "0x39a3f14 ",
+    "0x39a5fc4 ",
+    "0x39a63c0 ",
+    "0x39a6e50 ",
+    "0x39a7b8c ",
+    "0x39a8000 ",
+    "0x39a9fa8 ",
+    "0x39aa0c4 ",
+    "0x39ac5c0 ",
+    "0x39ac6c8 ",
+    "0x39ad1d0 ",
+    "0x39ae0d8 ",
+    "0x39ae270 ",
+    "0x39b44ac ",
+    "0x39b8d80 ",
+    "0x39f67b0 ",
+    "0x3b5a2b4 ",
+    "0x3b5a344 "
+   ],
+   "pseudocode": "_QWORD *__usercall sub_780220C@<X0>(__int64 a1@<X8>)\n{\n  __int64 v2; // x0\n  _QWORD *result; // x0\n  __int128 v4; // q0\n  _QWORD **v5; // x8\n  __int64 v6; // x0\n  unsigned __int8 *v7; // x9\n  __int64 v8; // x11\n  __int128 *v9; // x8\n  __int64 v10; // x10\n  _QWORD **v11; // x0\n  __int64 v12; // x0\n  __int64 v13; // x10\n  __int64 v14; // x0\n  __int64 v15; // x0\n  __int128 v16; // [xsp+8h] [xbp-38h] BYREF\n  __int64 v17; // [xsp+18h] [xbp-28h]\n\n  if ( (byte_AE4D456 & 1) == 0 )\n  {\n    sub_A1ADEF8(&off_AAD4360);\n    sub_A1ADEF8(&off_AAD4ED8);\n    sub_A1ADEF8(&off_AAD8EB0);\n    byte_AE4D456 = 1;\n  }\n  if ( (sub_8DE5B88(480, 0) & 1) != 0 )\n  {\n    v2 = sub_8DE5C3C(480, 0);\n    if ( v2 != 0 )\n    {\n      result = sub_89A3B54(&v16, v2, 0);\nLABEL_6:\n      v4 = v16;\n      *(_QWORD *)(a1 + 16) = v17;\nLABEL_15:\n      *(_OWORD *)a1 = v4;\n      return result;\n    }\n  }\n  else\n  {\n    v5 = (_QWORD **)off_AAD4360;\n    if ( *((_DWORD *)off_AAD4360 + 56) == 0 )\n    {\n      sub_A1AE070(off_AAD4360);\n      v5 = (_QWORD **)off_AAD4360;\n    }\n    v6 = *v5[23];\n    if ( v6 == 0 )\n      goto LABEL_12;\n    v7 = (unsigned __int8 *)off_AAD8EB0;\n    v8 = *((unsigned __int8 *)off_AAD8EB0 + 304);\n    if ( *(unsigned __int8 *)(*(_QWORD *)v6 + 304LL) < (unsigned int)v8\n      || *(_UNKNOWN **)(*(_QWORD *)(*(_QWORD *)v6 + 200LL) + 8 * v8 - 8) != off_AAD8EB0 )\n    {\n      goto LABEL_12;\n    }\n    if ( *((_DWORD *)v5 + 56) == 0 )\n    {\n      sub_A1AE070(v5);\n      v6 = **((_QWORD **)off_AAD4360 + 23);\n      if ( v6 == 0 )\n        goto LABEL_29;\n      v7 = (unsigned __int8 *)off_AAD8EB0;\n    }\n    v10 = v7[304];\n    if ( *(unsigned __int8 *)(*(_QWORD *)v6 + 304LL) < (unsigned int)v10\n      || *(unsigned __int8 **)(*(_QWORD *)(*(_QWORD *)v6 + 200LL) + 8 * v10 - 8) != v7 )\n    {\n      goto LABEL_29;\n    }\n    if ( sub_795F590() == 0 )\n    {\nLABEL_12:\n      result = off_AAD4ED8;\n      if ( *((_DWORD *)off_AAD4ED8 + 56) == 0 )\n      {\n        sub_A1AE070(off_AAD4ED8);\n        result = off_AAD4ED8;\n      }\n      v9 = (__int128 *)result[23];\n      v4 = *v9;\n      *(_QWORD *)(a1 + 16) = *((_QWORD *)v9 + 2);\n      goto LABEL_15;\n    }\n    v11 = (_QWORD **)off_AAD4360;\n    if ( *((_DWORD *)off_AAD4360 + 56) == 0 )\n    {\n      sub_A1AE070(off_AAD4360);\n      v11 = (_QWORD **)off_AAD4360;\n    }\n    v12 = *v11[23];\n    if ( v12 != 0 )\n    {\n      v13 = *((unsigned __int8 *)off_AAD8EB0 + 304);\n      if ( *(unsigned __int8 *)(*(_QWORD *)v12 + 304LL) >= (unsigned int)v13\n        && *(_UNKNOWN **)(*(_QWORD *)(*(_QWORD *)v12 + 200LL) + 8 * v13 - 8) == off_AAD8EB0 )\n      {\n        v14 = sub_795F590();\n        if ( v14 != 0 )\n        {\n          result = sub_75E9718(&v16, v14, 0);\n          goto LABEL_6;\n        }\n      }\n    }\n  }\nLABEL_29:\n  v15 = sub_A1AE194();\n  return (_QWORD *)sub_78023F4(v15);\n}\n"
+  }
+ },
+ "exports": []
+}

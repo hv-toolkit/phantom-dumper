@@ -1,0 +1,17 @@
+{
+  "elf_path": "input/libil2cpp.so",
+  "md_path": "input/global-metadata.dat",
+  "out_dir": "outputs_v8a",
+  "va_base": "0xA80AC000",
+  "cr": "0xA2BAD60",
+  "mr": "0xA4397F0",
+  "initbase_rva": "0x7800B9C",
+  "static_class": "0xB8",
+  "initbase": "0xAAD4360",
+  "cr3": "0x9FFA9000",
+  "process_hints": "HD-Player.exe, LdVBoxHeadless.exe, dnplayer.exe, Nox.exe, NemuHeadless.exe, MEmuHeadless.exe, BlueStacks, HD-Player, Free Fire, FreeFire",
+  "ida_export": "ida/ida_export.json",
+  "xapk_path": "",
+  "mode": "Universal IL2CPP (auto)",
+  "abi": "Auto"
+}

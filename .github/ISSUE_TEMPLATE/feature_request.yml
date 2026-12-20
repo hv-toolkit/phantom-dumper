@@ -1,0 +1,55 @@
+name: Feature request
+description: Suggest an improvement or a new capability for Phantom Dumper.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do, and what currently gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should the GUI, CLI, engine or docs do instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Engine (core/elf, metadata, ace, layout, il2cpp, finders, dumpers)
+        - GUI (app.py)
+        - XAPK / APK import (core.xapk)
+        - Live attach (core.memdump)
+        - IDA bridge (core.ida_bridge, tools/ida_export.py, tools/ida_http.py)
+        - Offsets.hpp builder / template
+        - CLI tools / verifiers
+        - Tests / CI
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you already tried, or other designs you weighed.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Target build/ABI if relevant (hashes, not files), screenshots, logs.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and the docs first.
+          required: true
+        - label: This request is about the tool itself, not analysis of a specific third-party build.
+          required: true

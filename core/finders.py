@@ -1,0 +1,681 @@
+# language: Python 3.12, file: core/finders.py
+# Discovery and search primitives shared by the GUI tabs and CLI tools:
+# AOB patterns with ?? wildcards, InitBase/StaticClass chain derivation (capstone),
+# corrected Il2CppCodeRegistration / Il2CppMetadataRegistration scan (ELF64 and
+# ELF32, pointer size from elf.ptr_size), knock keyword scan, entity search and
+# class layout dump.
+# *The CR layout is pointer-scaled: `codeGenModulesCount` at +15*ps (+0x78 on
+#  arm64 / +0x3C on arm/v7a), `codeGenModules` at +16*ps; MR type-def count at
+#  +10*ps and +12*ps plus a typedef byval round-trip, so a decoy run of the
+#  count cannot win. Every candidate is scored on live structure, never returned
+#  on a bare pattern hit. 64-bit-only zero padding slots (+0x7C / +0x54,+0x64)
+#  are skipped on 32-bit where no such padding exists.*
+from __future__ import annotations
+
+import re
+import struct
+
+DEFAULT_VA_BASE = 0xA80AC000
+DEFAULT_CR = 0xA2BAD60
+DEFAULT_MR = 0xA4397F0
+DEFAULT_INITBASE_RVA = 0x7800B9C
+DEFAULT_INITBASE_METHOD = "COW.GameFacade::GetLocalPlayerUserID"
+
+_EM_AARCH64 = 0xB7
+_READABLE_KINDS = (0x11, 0x12, 0x55)  # VALUETYPE / CLASS / (generic inst typedef)
+
+_md = None
+
+
+def _capstone():
+    global _md
+    if _md is None:
+        from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+        _md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    return _md
+
+
+def va_display(e, vaddr: int, va_base: int = DEFAULT_VA_BASE) -> int:
+    """Runtime VA for an image-relative vaddr: static file -> vaddr + va_base;
+    flat memory dump (auto load_bias) -> vaddr + load_bias."""
+    bias = int(getattr(e, "load_bias", 0) or 0)
+    return vaddr + (bias if bias else va_base)
+
+
+def fmt_hex(v: int) -> str:
+    return "0x%X" % v if v >= 0 else str(v)
+
+
+# ====================================================================== AOB
+def parse_aob(pattern: str):
+    """Compile a hex byte pattern with ?? wildcards into (compiled_regex, nbytes).
+    Supports `??`/`?` full-byte wildcards and nibble wildcards (`A?`, `?F`)."""
+    toks = pattern.replace(",", " ").split()
+    if not toks:
+        raise ValueError("empty AOB pattern")
+    parts = []
+    n = 0
+    for t in toks:
+        t = t.strip()
+        if t in ("??", "?"):
+            parts.append(b".")
+            n += 1
+            continue
+        if len(t) != 2 or not all(c in "0123456789abcdefABCDEF?" for c in t):
+            raise ValueError("bad AOB token %r (want 2 hex digits or ??)" % t)
+        hi, lo = t[0], t[1]
+        if hi == "?" and lo == "?":
+            parts.append(b".")
+        elif hi == "?":
+            v = int(lo, 16)
+            parts.append(b"[" + b"".join(b"\\x%02x" % ((h << 4) | v) for h in range(16)) + b"]")
+        elif lo == "?":
+            v = int(hi, 16) << 4
+            parts.append(b"[\\x%02x-\\x%02x]" % (v, v + 0xF))
+        else:
+            parts.append(re.escape(bytes([int(t, 16)])))
+        n += 1
+    return re.compile(b"".join(parts), re.DOTALL), n
+
+
+def aob_scan(e, pattern: str, scope: str = "all", limit: int = 2000,
+             va_base: int = DEFAULT_VA_BASE) -> list[dict]:
+    """Scan the ELF image for a byte pattern. scope: 'all' (whole file) or
+    'exec' (executable PT_LOAD segments only). Returns matches with file offset,
+    RVA (link-time vaddr), display VA and the matched bytes."""
+    rx, n = parse_aob(pattern)
+    hits = []
+    if scope == "exec":
+        ranges = [(s.offset, s.offset + s.filesz) for s in e.segments
+                  if s.executable and s.filesz]
+    else:
+        ranges = [(0, len(e.data))]
+    mv = memoryview(e.data)
+    for start, end in ranges:
+        if start >= end:
+            continue
+        chunk = mv[start:end]
+        for m in rx.finditer(chunk):
+            off = start + m.start()
+            va = e.offset_to_vaddr(off)
+            if va is None:
+                continue
+            hits.append({"offset": off, "rva": va,
+                         "va": va_display(e, va, va_base),
+                         "bytes": m.group(0).hex().upper()})
+            if len(hits) >= limit:
+                return hits
+    return hits
+
+
+# ====================================================================== InitBase
+_REG_LDR = re.compile(
+    r"^(x\d+|w\d+),\s*\[(x\d+|sp|w\d+|fp|lr)(?:,\s*#(-?(?:0x[0-9a-fA-F]+|\d+)))?\]$")
+_ADRP = re.compile(r"^(x\d+),\s*#(0x[0-9a-fA-F]+|\d+)$")
+
+
+def derive_initbase(e, rva: int, max_insns: int = 160) -> dict:
+    """Walk a function linearly and recover the classic IL2CPP init chain:
+        ADRP+LDR xN,[page,#slot]  -> GOT slot holding InitBase
+        LDR xM,[xN]               -> deref InitBase
+        LDR xM,[xM,#imm]          -> StaticClass offset (64-bit load only)
+        LDR xM,[xM,#imm]          -> field offset
+    Only 64-bit `ldr x` loads advance the offsets, so the 32-bit init-flag load
+    (e.g. ldr w8,[x0,#0xe0]) is reported separately and never mistaken for
+    StaticClass."""
+    code = e.read(rva, max_insns * 4)
+    if not code:
+        return {"rva": rva, "ok": False, "error": "unmapped RVA 0x%X" % rva,
+                "rows": [], "slot": None, "initbase": None,
+                "staticclass": None, "field_offset": None, "flag_offset": None}
+    md = _capstone()
+    regs = {}
+    rows = []
+    slot = None
+    initbase = None
+    staticclass = None
+    field_offset = None
+    flag_offset = None
+    deref_addr = None
+    static_addr = None
+    for ins in md.disasm(code, rva):
+        mn, ops = ins.mnemonic, ins.op_str
+        note = ""
+        if mn == "adrp":
+            m = _ADRP.match(ops)
+            if m:
+                rd, page = m.group(1), int(m.group(2), 0)
+                regs[rd] = {"kind": "page", "value": page}
+                note = "page 0x%X" % page
+        elif mn == "ldr":
+            m = _REG_LDR.match(ops)
+            if m:
+                rd, rn, imm_s = m.group(1), m.group(2), m.group(3)
+                imm = int(imm_s, 0) if imm_s else 0
+                is64 = rd.startswith("x")
+                src = regs.get(rn)
+                if is64:
+                    if src and src["kind"] == "page":
+                        addr = src["value"] + imm
+                        val = e.u64(addr)
+                        regs[rd] = {"kind": "got", "slot": addr, "value": val}
+                        if slot is None and val and e.contains_vaddr(val):
+                            slot, initbase = addr, val
+                            note = "GOT slot 0x%X -> InitBase 0x%X" % (addr, val)
+                        else:
+                            note = "GOT slot 0x%X -> 0x%X" % (addr, val)
+                    elif src and src["kind"] == "got":
+                        addr = src["value"] + imm
+                        val = e.u64(addr)
+                        if imm == 0 and src.get("slot") == slot:
+                            if deref_addr is None:
+                                deref_addr = addr
+                            regs[rd] = {"kind": "deref", "value": val}
+                            note = "deref InitBase [0x%X]" % addr
+                        else:
+                            regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                            note = "load [0x%X] -> 0x%X" % (addr, val)
+                    elif src and src["kind"] == "deref":
+                        addr = src["value"] + imm
+                        val = e.u64(addr)
+                        if imm != 0 and staticclass is None:
+                            staticclass = imm
+                            static_addr = addr
+                            regs[rd] = {"kind": "static", "value": val, "off": imm}
+                            note = "StaticClass +0x%X (load [0x%X])" % (imm, addr)
+                        else:
+                            regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                            note = "load [0x%X] -> 0x%X" % (addr, val)
+                    elif src and src["kind"] == "static":
+                        addr = src["value"] + imm
+                        val = e.u64(addr)
+                        if imm != 0 and field_offset is None:
+                            field_offset = imm
+                            note = "field offset +0x%X (load [0x%X])" % (imm, addr)
+                        else:
+                            note = "load [0x%X] -> 0x%X" % (addr, val)
+                        regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                    else:
+                        regs[rd] = {"kind": "unknown"}
+                else:
+                    # 32-bit load: report the init flag but never advance offsets
+                    if src and src["kind"] == "deref" and imm != 0 and flag_offset is None:
+                        flag_offset = imm
+                        note = "init flag +0x%X (32-bit)" % imm
+        rows.append({"addr": ins.address, "mnemonic": mn, "op_str": ops, "note": note})
+        if mn == "ret" and (field_offset is not None or len(rows) > 24):
+            break
+    ok = slot is not None and initbase is not None
+    return {"rva": rva, "ok": ok, "rows": rows, "slot": slot, "initbase": initbase,
+            "staticclass": staticclass, "field_offset": field_offset,
+            "flag_offset": flag_offset, "deref_addr": deref_addr,
+            "static_addr": static_addr,
+            "error": None if ok else "no GOT slot/InitBase chain found"}
+
+
+def format_initbase(res: dict, va_base: int = DEFAULT_VA_BASE) -> str:
+    lines = []
+    head = "[*] InitBase derivation — RVA 0x%X" % res["rva"]
+    if res.get("method"):
+        m = res["method"]
+        head += "  (%s::%s)" % (m["type"], m["name"])
+    lines.append(head)
+    for r in res.get("rows", []):
+        ln = "    0x%X  %-8s %s" % (r["addr"], r["mnemonic"], r["op_str"])
+        if r.get("note"):
+            ln = "%-58s ; %s" % (ln, r["note"])
+        lines.append(ln)
+    lines.append("")
+    lines.append("InitBase     : %s" % ("0x%08X" % res["initbase"] if res.get("initbase") is not None else "-"))
+    lines.append("GOT slot     : %s" % (fmt_hex(res["slot"]) if res.get("slot") is not None else "-"))
+    lines.append("StaticClass  : %s" % ("+0x%X" % res["staticclass"] if res.get("staticclass") is not None else "-"))
+    lines.append("Field offset : %s" % ("+0x%X" % res["field_offset"] if res.get("field_offset") is not None else "-"))
+    if res.get("flag_offset") is not None:
+        lines.append("Init flag    : +0x%X (32-bit, ignored for StaticClass)" % res["flag_offset"])
+    lines.append("Verified     : %s" % ("yes (GOT -> InitBase -> deref -> StaticClass -> field)"
+                                       if res.get("ok") and res.get("staticclass") is not None
+                                       and res.get("field_offset") is not None else "partial"))
+    return "\n".join(lines)
+
+
+# ====================================================================== registrations
+def find_code_registration(e, md) -> list[dict]:
+    """Scan writable segments for Il2CppCodeRegistration:
+    count at +15*ps (image count 49 on MAX v8a; 4-byte count), +0x7c zero on
+    64-bit, pointer table at +16*ps. A candidate must resolve every module
+    pointer and score on image-name matches plus valid module structs
+    (count>0, mapped pointer table)."""
+    names = {md.image_name(i) for i in range(len(md.images))}
+    count = len(md.images)
+    ps = int(getattr(e, "ptr_size", 8) or 8)
+    if count <= 0 or count > 0x10000:
+        return []
+    pat = struct.pack("<I", count)
+    out = []
+    for seg in e.segments:
+        if not seg.writable:
+            continue
+        pos, end = seg.offset, seg.offset + seg.filesz
+        while True:
+            hit = e.data.find(pat, pos, end)
+            if hit < 0:
+                break
+            pos = hit + 1
+            start = hit - 15 * ps
+            if start < seg.offset or (start % ps):
+                continue
+            va = e.offset_to_vaddr(start)
+            if va is None:
+                continue
+            if ps == 8 and e.u32(va + 0x7C) != 0:
+                continue
+            arr = e.ptr(va + 16 * ps)
+            if not arr or not e.contains_vaddr(arr):
+                continue
+            mods = [e.ptr(arr + i * ps) for i in range(count)]
+            if not all(m and e.contains_vaddr(m) for m in mods):
+                continue
+            name_ok = 0
+            valid_mods = 0
+            for m in mods:
+                np = e.ptr(m)
+                nm = e.cstr(np, 128) if np and e.contains_vaddr(np) else ""
+                if nm in names:
+                    name_ok += 1
+                c = e.u32(m + ps)
+                pt = e.ptr(m + 2 * ps)
+                if 0 < c < 1_000_000 and pt and e.contains_vaddr(pt):
+                    valid_mods += 1
+            if name_ok >= max(1, count // 4) or valid_mods >= count:
+                out.append({"va": va, "name_matches": name_ok, "valid_modules": valid_mods,
+                            "module_count": count, "modules_ptr": arr,
+                            "score": (valid_mods, name_ok)})
+    out.sort(key=lambda c: c["score"], reverse=True)
+    return out
+
+
+def find_metadata_registration(e, md) -> list[dict]:
+    """Scan writable segments for Il2CppMetadataRegistration: typeDef count at
+    +10*ps and +12*ps (64-bit also zeros at +10*ps+4 / +12*ps+4), typesCount at
+    +6*ps in range, type table + fieldOffsets + typeDefSizes mapped, and a
+    sample of typedefs round-trips through byvalTypeIndex -> Il2CppType
+    (data == ti, readable kind)."""
+    td_count = len(md.type_defs)
+    ps = int(getattr(e, "ptr_size", 8) or 8)
+    if td_count <= 0:
+        return []
+    sample = [ti for ti in (0, 1, 2, 3, 10, 100, 1000, 5000, 20000, 40000) if ti < td_count]
+    pat = struct.pack("<I", td_count)
+    out = []
+    for seg in e.segments:
+        if not seg.writable:
+            continue
+        pos, end = seg.offset, seg.offset + seg.filesz
+        while True:
+            hit = e.data.find(pat, pos, end)
+            if hit < 0:
+                break
+            pos = hit + 1
+            start = hit - 10 * ps
+            if start < seg.offset or (start % ps):
+                continue
+            va = e.offset_to_vaddr(start)
+            if va is None:
+                continue
+            if not (e.u32(va + 10 * ps) == td_count and e.u32(va + 12 * ps) == td_count):
+                continue
+            if ps == 8 and not (e.u32(va + 0x54) == 0 and e.u32(va + 0x64) == 0):
+                continue
+            tc = e.u32(va + 6 * ps)
+            tp = e.ptr(va + 7 * ps)
+            if not (0 < tc < 8_000_000 and tp and e.contains_vaddr(tp)):
+                continue
+            fo = e.ptr(va + 11 * ps)
+            sz = e.ptr(va + 13 * ps)
+            if not (fo and e.contains_vaddr(fo) and sz and e.contains_vaddr(sz)):
+                continue
+            good = 0
+            for ti in sample:
+                byv = md.type_defs[ti]["byvalTypeIndex"]
+                if not (0 <= byv < tc):
+                    continue
+                tptr = e.ptr(tp + byv * ps)
+                if not (tptr and e.contains_vaddr(tptr)):
+                    continue
+                data = e.ptr(tptr)
+                bits = e.u32(tptr + ps)
+                if data == ti and ((bits >> 16) & 0xFF) in _READABLE_KINDS:
+                    good += 1
+            if good >= min(8, len(sample)):
+                out.append({"va": va, "good": good, "sampled": len(sample),
+                            "types_count": tc, "types_ptr": tp, "field_offsets": fo,
+                            "sizes_ptr": sz, "score": good})
+    out.sort(key=lambda c: c["score"], reverse=True)
+    return out
+
+
+def find_registrations(e, md) -> dict:
+    crs = find_code_registration(e, md)
+    mrs = find_metadata_registration(e, md)
+    return {"cr": crs, "mr": mrs,
+            "cr_best": crs[0]["va"] if crs else None,
+            "mr_best": mrs[0]["va"] if mrs else None}
+
+
+# ====================================================================== method lookup
+def _method_pointer_fast(ic, mo, m) -> int:
+    rid = m["token"] & 0xFFFFFF
+    if rid < 1 or rid > mo["count"]:
+        return 0
+    return ic.e.ptr(mo["ptbl"] + (rid - 1) * ic.ps)
+
+
+def rva_to_method(ic, rva: int):
+    """Resolve a function RVA back to its metadata method (first live match)."""
+    md = ic.md
+    base = ic.base
+    for ti, td in enumerate(md.type_defs):
+        mc = td["method_count"]
+        if not mc:
+            continue
+        ii = ic.image_of_type(ti)
+        mo = ic.module_of_image(ii) if ii >= 0 else None
+        if not mo:
+            continue
+        for j in range(mc):
+            m = md.methods[td["methodStart"] + j]
+            ptr = _method_pointer_fast(ic, mo, m)
+            if ptr and (ptr - base) == rva:
+                return {"ti": ti, "type": md.type_name(ti),
+                        "name": md.string(m["nameIndex"]), "rva": rva, "ptr": ptr,
+                        "token": m["token"]}
+    return None
+
+
+def resolve_method(ic, query: str):
+    """Accepts a hex/number RVA or a method name / Type::Method (exact first,
+    then substring). Returns the match dict or None."""
+    q = (query or "").strip()
+    if not q:
+        return None
+    try:
+        if q.lower().startswith("0x"):
+            return rva_to_method(ic, int(q, 16))
+        if q.isdigit():
+            return rva_to_method(ic, int(q, 10))
+    except ValueError:
+        pass
+    md = ic.md
+    ql = q.lower()
+    owner_q, meth_q = None, ql
+    if "::" in ql:
+        owner_q, meth_q = ql.rsplit("::", 1)
+    fallback = None
+    for ti, td in enumerate(md.type_defs):
+        mc = td["method_count"]
+        if not mc:
+            continue
+        tname = md.type_name(ti)
+        tl = tname.lower()
+        short = md.string(td["nameIndex"]).lower()
+        if owner_q is not None:
+            if not (tl == owner_q or tl.endswith("." + owner_q) or tl.endswith("." + owner_q)
+                    or short == owner_q or tl == owner_q.replace("::", ".")):
+                continue
+        for j in range(mc):
+            m = md.methods[td["methodStart"] + j]
+            nm = md.string(m["nameIndex"])
+            nl = nm.lower()
+            hit = (nl == meth_q) if owner_q is not None else (nl == ql)
+            if not hit and owner_q is None and ql in nl:
+                # substring match only as a fallback
+                ptr = ic.method_pointer(ti, m)
+                if ptr and fallback is None:
+                    fallback = {"ti": ti, "type": tname, "name": nm,
+                                "rva": ptr - ic.base, "ptr": ptr, "token": m["token"]}
+                continue
+            if hit:
+                ptr = ic.method_pointer(ti, m)
+                if ptr:
+                    return {"ti": ti, "type": tname, "name": nm,
+                            "rva": ptr - ic.base, "ptr": ptr, "token": m["token"]}
+                if fallback is None:
+                    fallback = {"ti": ti, "type": tname, "name": nm,
+                                "rva": None, "ptr": 0, "token": m["token"]}
+    return fallback
+
+
+# ====================================================================== entities
+def find_type(ic, query: str):
+    """Resolve a type by full name, short name, or unique substring. Returns ti or None."""
+    q = (query or "").strip()
+    if not q:
+        return None
+    md = ic.md
+    if q.isdigit() and int(q) < len(md.type_defs):
+        return int(q)
+    ql = q.lower()
+    short_hit = None
+    sub_hit = None
+    for ti, td in enumerate(md.type_defs):
+        full = md.type_name(ti)
+        short = md.string(td["nameIndex"])
+        if full == q or full.lower() == ql:
+            return ti
+        if short.lower() == ql and short_hit is None:
+            short_hit = ti
+        if sub_hit is None and ql in full.lower():
+            sub_hit = ti
+    return short_hit if short_hit is not None else sub_hit
+
+
+def search_entities(ic, query: str, kind: str = "all", limit: int = 250) -> dict:
+    """Case-insensitive substring search over type names, method names
+    (Type::Method aware) and field names. kind: all|classes|methods|fields."""
+    md = ic.md
+    q = (query or "").strip().lower()
+    out = {"query": query, "classes": [], "methods": [], "fields": [],
+           "counts": {"classes": 0, "methods": 0, "fields": 0}}
+    if not q:
+        return out
+    want_cls = kind in ("all", "classes")
+    want_m = kind in ("all", "methods")
+    want_f = kind in ("all", "fields")
+    base = ic.base
+    for ti, td in enumerate(md.type_defs):
+        tname = md.type_name(ti)
+        if want_cls and q in tname.lower():
+            out["counts"]["classes"] += 1
+            if len(out["classes"]) < limit:
+                kind_s = "enum" if ic.is_enum(ti) else ("struct" if ic.is_valuetype(ti)
+                                                        else ("interface" if ic.is_interface(ti) else "class"))
+                out["classes"].append({"ti": ti, "name": tname, "kind": kind_s,
+                                       "image": ic.image_name_of_type(ti),
+                                       "token": td["token"], "fields": td["field_count"],
+                                       "methods": td["method_count"]})
+        if want_m and td["method_count"]:
+            tl = tname.lower()
+            for j in range(td["method_count"]):
+                m = md.methods[td["methodStart"] + j]
+                nm = md.string(m["nameIndex"])
+                if q in nm.lower() or q in (tl + "::" + nm.lower()):
+                    out["counts"]["methods"] += 1
+                    if len(out["methods"]) < limit:
+                        ptr = ic.method_pointer(ti, m)
+                        rva = (ptr - base) if ptr else 0
+                        out["methods"].append({
+                            "ti": ti, "type": tname, "name": nm,
+                            "rva": rva, "va": va_display(ic.e, rva) if rva else 0,
+                            "offset": ic.e.vaddr_to_offset(ptr if ptr else 0) or 0,
+                            "token": m["token"], "live": bool(ptr)})
+        if want_f and td["field_count"]:
+            for j in range(td["field_count"]):
+                f = md.fields[td["fieldStart"] + j]
+                nm = md.string(f["nameIndex"])
+                if q in nm.lower():
+                    out["counts"]["fields"] += 1
+                    if len(out["fields"]) < limit:
+                        out["fields"].append({"ti": ti, "type": tname, "name": nm})
+    return out
+
+
+def knock_scan(ic, keyword: str = "knock", limit: int = 2000,
+               include_enums: bool = False) -> dict:
+    """Keyword scan over class fields (real layout offsets via field_offsets;
+    enum fields skipped unless include_enums) and methods (RVA / VA / file
+    offset, live flag). Returns fields + methods lists."""
+    md = ic.md
+    kw = (keyword or "").strip().lower()
+    res = {"keyword": keyword, "fields": [], "methods": [], "field_total": 0,
+           "method_total": 0, "live_in_methods": 0}
+    if not kw:
+        return res
+    base = ic.base
+    e = ic.e
+    for ti, td in enumerate(md.type_defs):
+        tname = md.type_name(ti)
+        fc = td["field_count"]
+        if fc:
+            is_enum = ic.is_enum(ti)
+            if is_enum and not include_enums:
+                fc = 0
+            offs = None
+            for j in range(fc):
+                f = md.fields[td["fieldStart"] + j]
+                nm = md.string(f["nameIndex"])
+                if kw not in nm.lower():
+                    continue
+                res["field_total"] += 1
+                if len(res["fields"]) >= limit:
+                    continue
+                if is_enum:
+                    res["fields"].append({"ti": ti, "type": tname, "name": nm,
+                                          "type_name": ic.name_of(*ic.L.tinfo(f["typeIndex"])),
+                                          "offset": None, "enum": True})
+                    continue
+                if offs is None:
+                    offs = ic.field_offsets(ti)
+                data, bits = ic.L.tinfo(f["typeIndex"])
+                attrs = bits & 0xFFFF
+                res["fields"].append({
+                    "ti": ti, "type": tname, "name": nm,
+                    "type_name": ic.name_of(data, bits),
+                    "offset": offs[j] if j < len(offs) else None,
+                    "modifiers": ic.field_modifiers(attrs).strip(),
+                    "static": bool(attrs & 0x10), "enum": False})
+        mc = td["method_count"]
+        if mc:
+            for j in range(mc):
+                m = md.methods[td["methodStart"] + j]
+                nm = md.string(m["nameIndex"])
+                if kw not in nm.lower():
+                    continue
+                res["method_total"] += 1
+                ptr = ic.method_pointer(ti, m)
+                if ptr:
+                    res["live_in_methods"] += 1
+                if len(res["methods"]) >= limit:
+                    continue
+                rva = (ptr - base) if ptr else 0
+                res["methods"].append({
+                    "ti": ti, "type": tname, "name": nm,
+                    "rva": rva, "va": va_display(e, rva) if rva else 0,
+                    "offset": e.vaddr_to_offset(ptr) if ptr else None,
+                    "token": m["token"], "live": bool(ptr)})
+    return res
+
+
+# ====================================================================== class layout
+def _type_kind(ic, ti: int) -> str:
+    if ic.is_interface(ti):
+        return "interface"
+    if ic.is_enum(ti):
+        return "enum"
+    if ic.is_valuetype(ti):
+        return "struct"
+    return "class"
+
+
+def class_layout(ic, target, va_base: int = DEFAULT_VA_BASE) -> dict | None:
+    """Structured layout for one type (ti or name/query): header, real field
+    offsets (rebuilt via Layout when the registration table is corrupt), methods
+    with RVA/VA/file offset and signatures."""
+    ti = target if isinstance(target, int) else find_type(ic, str(target))
+    if ti is None or not (0 <= ti < len(ic.md.type_defs)):
+        return None
+    md, e, base = ic.md, ic.e, ic.base
+    td = md.type_defs[ti]
+    tname = md.type_name(ti)
+    offs = ic.field_offsets(ti) if td["field_count"] else []
+    fields = []
+    for j in range(td["field_count"]):
+        f = md.fields[td["fieldStart"] + j]
+        nm = md.string(f["nameIndex"])
+        data, bits = ic.L.tinfo(f["typeIndex"])
+        attrs = bits & 0xFFFF
+        fields.append({
+            "index": j, "name": nm, "type": ic.name_of(data, bits),
+            "offset": offs[j] if j < len(offs) else None,
+            "modifiers": ic.field_modifiers(attrs).strip(),
+            "static": bool(attrs & 0x10), "literal": bool(attrs & 0x40),
+            "token": f["token"]})
+    methods = []
+    live = 0
+    for j in range(td["method_count"]):
+        m = md.methods[td["methodStart"] + j]
+        nm = md.string(m["nameIndex"])
+        ptr = ic.method_pointer(ti, m)
+        rva = (ptr - base) if ptr else 0
+        if ptr:
+            live += 1
+        try:
+            ret, params = ic.method_signature_parts(m)
+        except Exception:
+            ret, params = "?", []
+        methods.append({
+            "index": j, "name": ic.method_name_with_generics(m), "rva": rva,
+            "va": va_display(e, rva, va_base) if rva else 0,
+            "offset": e.vaddr_to_offset(ptr) if ptr else None,
+            "live": bool(ptr), "token": m["token"],
+            "modifiers": ic.method_modifiers(m["flags"]).strip(),
+            "return": ret, "params": params, "slot": m["slot"]})
+    layer = {
+        "ti": ti, "kind": _type_kind(ic, ti), "namespace": md.string(td["namespaceIndex"]),
+        "name": md.string(td["nameIndex"]), "full_name": tname, "token": td["token"],
+        "image": ic.image_name_of_type(ti), "flags": td["flags"],
+        "parent_ti": td["parentIndex"], "parent": ic.name_of(*ic.L.tinfo(td["parentIndex"])) if td.get("parentIndex", -1) != 0xFFFFFFFF else "",
+        "field_count": td["field_count"], "method_count": td["method_count"], "live_methods": live,
+        "properties": td["property_count"], "events": td["event_count"],
+        "interfaces": td["interfaces_count"], "fields": fields, "methods": methods,
+        "generic": ic.is_generic_def(ti),
+    }
+    return layer
+
+
+def format_class_layout(lay: dict) -> str:
+    out = []
+    out.append("// %s  (%s, image %s)" % (lay["full_name"], lay["kind"], lay["image"]))
+    out.append("// ti=%d  token=0x%08X  parent=%s  fields=%d  methods=%d (%d live)" % (
+        lay["ti"], lay["token"], lay.get("parent") or "-", lay["field_count"],
+        lay["method_count"], lay["live_methods"]))
+    out.append("")
+    out.append("class %s%s" % (lay["full_name"], "  // generic" if lay.get("generic") else ""))
+    out.append("{")
+    if lay["fields"]:
+        out.append("\t// Fields")
+        for f in lay["fields"]:
+            off = "0x%X" % f["offset"] if f["offset"] is not None else "n/a"
+            out.append("\t%s %s %s; // %s" % (f["modifiers"], f["type"], f["name"], off))
+    if lay["methods"]:
+        out.append("")
+        out.append("\t// Methods")
+        for m in lay["methods"]:
+            if m["live"]:
+                out.append("\t// RVA: 0x%X Offsets : 0x%X VA: 0x%X" % (m["rva"], m["offset"] or 0, m["va"]))
+            else:
+                out.append("\t// RVA: -1 Offset: -1")
+            head = (m["modifiers"] + " ") if m["modifiers"] else ""
+            sig = "%s%s %s(%s) { }" % (head, m["return"], m["name"], ", ".join(m["params"]))
+            out.append("\t" + sig)
+    out.append("}")
+    return "\n".join(out)

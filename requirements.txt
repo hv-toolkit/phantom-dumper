@@ -1,0 +1,10 @@
+# Phantom Dumper runtime requirements — Python 3.11+
+# Install:  python -m pip install -r requirements.txt
+#
+# capstone drives the InitBase Finder walk and VM Finder disassembly.
+capstone==5.0.7
+#
+# Optional: decrypt ACE-protected global-metadata.dat (marker 0x12724394).
+# Either backend works; install one if you dump such targets:
+#   cryptography>=42
+#   pycryptodome>=3.20

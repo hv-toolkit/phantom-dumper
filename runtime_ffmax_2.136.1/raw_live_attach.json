@@ -1,0 +1,406 @@
+[
+ {
+  "t": 267,
+  "maps": [
+   "7fe274f6f000-7fe280000000 r--p 00000000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2c4f00000-7fe2c7fff000 r--p 00000000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2c8002000-7fe2cf1b0000 r--p 030fe000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cf1b0000-7fe2cf1b2000 r--p 0a2ac000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cf1b5000-7fe2cf635000 rw-p 0a2ad000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cf638000-7fe2cfd2a000 rw-p 0a72c000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cff7c000-7fe2cff90000 rw-p 0b070000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cff90000-7fe2cff91000 r--p 0b084000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cff94000-7fe2cff95000 rw-p 0b088000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cff98000-7fe2cff9c000 r--p 0b08c000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+   "7fe2cff9c000-7fe2cff9d000 rw-p 0b090000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so"
+  ],
+  "base": "0x7fe2c4f00000",
+  "slotMap": "7fe2cf638000-7fe2cfd2a000 rw-p 0a72c000 08:13 263255                     /data/app/com.dts.freefiremax-s9kPhsccU1OCV-D_yAo9gw==/lib/arm64/libil2cpp.so",
+  "elfMagic": "0x464c457f",
+  "guard": 1,
+  "got": "0x7fe2cf9cf380",
+  "gotRel": "0xaacf380",
+  "gotIsInitBase": true,
+  "ib": "0x7fe2977b7180",
+  "ibMap": "7fe295600000-7fe297800000 rw-p 00000000 00:00 0                          ",
+  "clsImage": "0x7fe2eea40c00",
+  "clsName": "GameFacade",
+  "clsNs": "COW",
+  "cctorFlag": 1,
+  "sc": "0x7fe2ed0c1a80",
+  "scMap": "7fe2ed099000-7fe2ed165000 rw-p 00000000 00:00 0 ",
+  "f58_u64": "19447698107",
+  "scHead": "               0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F  0123456789ABCDEF\n7fe2ed0c1a80  50 9a 96 5c e2 7f 00 00 00 00 00 00 00 00 00 00  P..\\............\n7fe2ed0c1a90  00 10 34 ee e2 7f 00 00 c0 56 34 ee e2 7f 00 00  ..4......V4.....\n7fe2ed0c1aa0  00 62 36 ee e2 7f 00 00 b0 ee 0b ed e2 7f 00 00  .b6.............\n7fe2ed0c1ab0  a0 c5 0b ed e2 7f 00 00 40 10 34 ee e2 7f 00 00  ........@.4.....\n7fe2ed0c1ac0  20 57 34 ee e2 7f 00 00 00 00 00 00 00 00 00 00   W4.............\n7fe2ed0c1ad0  00 00 00 00 00 00 00 00 bb 52 2c 87 04 00 00 00  .........R,.....\n7fe2ed0c1ae0  14 00 00 00 00 00 00 00                          ........",
+  "cr": {
+   "count": 49,
+   "modules": "0x7fe2cf6eaa10"
+  },
+  "crMods": [
+   {
+    "i": 0,
+    "addr": "0x7fe2cf1ea328",
+    "name": "Assembly-CSharp-firstpass.dll",
+    "count": 5321,
+    "ptbl": "0x7fe2cf6f3aa0"
+   },
+   {
+    "i": 1,
+    "addr": "0x7fe2cf1f5e30",
+    "name": "Assembly-CSharp.dll",
+    "count": 312590,
+    "ptbl": "0x7fe2cf6fe198"
+   },
+   {
+    "i": 2,
+    "addr": "0x7fe2cf1f5ef8",
+    "name": "ECAPackage.dll",
+    "count": 280,
+    "ptbl": "0x7fe2cf9624e8"
+   },
+   {
+    "i": 3,
+    "addr": "0x7fe2cf1f6100",
+    "name": "Firebase.Analytics.dll",
+    "count": 196,
+    "ptbl": "0x7fe2cf962ed8"
+   },
+   {
+    "i": 4,
+    "addr": "0x7fe2cf1f6390",
+    "name": "Firebase.App.dll",
+    "count": 785,
+    "ptbl": "0x7fe2cf9634f8"
+   },
+   {
+    "i": 5,
+    "addr": "0x7fe2cf1f65b0",
+    "name": "Firebase.Crashlytics.dll",
+    "count": 242,
+    "ptbl": "0x7fe2cf964d80"
+   },
+   {
+    "i": 6,
+    "addr": "0x7fe2cf1f67d0",
+    "name": "Firebase.Messaging.dll",
+    "count": 291,
+    "ptbl": "0x7fe2cf965510"
+   },
+   {
+    "i": 7,
+    "addr": "0x7fe2cf1f6d68",
+    "name": "Firebase.Platform.dll",
+    "count": 209,
+    "ptbl": "0x7fe2cf965e28"
+   },
+   {
+    "i": 8,
+    "addr": "0x7fe2cf1f6f90",
+    "name": "IFix.Core.dll",
+    "count": 227,
+    "ptbl": "0x7fe2cf9664b0"
+   },
+   {
+    "i": 9,
+    "addr": "0x7fe2cf478800",
+    "name": "Mono.Security.dll",
+    "count": 63,
+    "ptbl": "0x7fe2cfce78d8"
+   },
+   {
+    "i": 10,
+    "addr": "0x7fe2cf485f60",
+    "name": "System.dll",
+    "count": 1736,
+    "ptbl": "0x7fe2cfd07b58"
+   },
+   {
+    "i": 11,
+    "addr": "0x7fe2cf480ba8",
+    "name": "System.Configuration.dll",
+    "count": 17,
+    "ptbl": "0x7fe2cfd06ce8"
+   },
+   {
+    "i": 12,
+    "addr": "0x7fe2cf483d70",
+    "name": "System.Core.dll",
+    "count": 367,
+    "ptbl": "0x7fe2cfd06d70"
+   },
+   {
+    "i": 13,
+    "addr": "0x7fe2cf483df8",
+    "name": "System.Xml.dll",
+    "count": 40,
+    "ptbl": "0x7fe2cfd078e8"
+   },
+   {
+    "i": 14,
+    "addr": "0x7fe2cf4862a0",
+    "name": "UnityEngine.AIModule.dll",
+    "count": 8,
+    "ptbl": "0x7fe2cfd0d040"
+   },
+   {
+    "i": 15,
+    "addr": "0x7fe2cf4868f8",
+    "name": "UnityEngine.AndroidJNIModule.dll",
+    "count": 522,
+    "ptbl": "0x7fe2cfd0d080"
+   },
+   {
+    "i": 16,
+    "addr": "0x7fe2cf486a20",
+    "name": "UnityEngine.AnimationModule.dll",
+    "count": 888,
+    "ptbl": "0x7fe2cfd0e0d0"
+   },
+   {
+    "i": 17,
+    "addr": "0x7fe2cf486b38",
+    "name": "UnityEngine.AssetBundleModule.dll",
+    "count": 28,
+    "ptbl": "0x7fe2cfd100a0"
+   },
+   {
+    "i": 18,
+    "addr": "0x7fe2cf486bc0",
+    "name": "UnityEngine.AudioModule.dll",
+    "count": 260,
+    "ptbl": "0x7fe2cfd10180"
+   },
+   {
+    "i": 19,
+    "addr": "0x7fe2cf48b1b0",
+    "name": "UnityEngine.dll",
+    "count": 1,
+    "ptbl": "0x7fe2cfd24000"
+   },
+   {
+    "i": 20,
+    "addr": "0x7fe2cf489438",
+    "name": "UnityEngine.CoreModule.dll",
+    "count": 4601,
+    "ptbl": "0x7fe2cfd10ab0"
+   },
+   {
+    "i": 21,
+    "addr": "0x7fe2cf4894c0",
+    "name": "UnityEngine.DirectorModule.dll",
+    "count": 61,
+    "ptbl": "0x7fe2cfd1c110"
+   },
+   {
+    "i": 22,
+    "addr": "0x7fe2cf4895d0",
+    "name": "UnityEngine.IMGUIModule.dll",
+    "count": 288,
+    "ptbl": "0x7fe2cfd1c328"
+   },
+   {
+    "i": 23,
+    "addr": "0x7fe2cf489548",
+    "name": "UnityEngine.ImageConversionModule.dll",
+    "count": 6,
+    "ptbl": "0x7fe2cfd1c2f8"
+   },
+   {
+    "i": 24,
+    "addr": "0x7fe2cf489658",
+    "name": "UnityEngine.InputLegacyModule.dll",
+    "count": 100,
+    "ptbl": "0x7fe2cfd1cc28"
+   },
+   {
+    "i": 25,
+    "addr": "0x7fe2cf489700",
+    "name": "UnityEngine.JSONSerializeModule.dll",
+    "count": 6,
+    "ptbl": "0x7fe2cfd1cff8"
+   },
+   {
+    "i": 26,
+    "addr": "0x7fe2cf489788",
+    "name": "UnityEngine.ParticleSystemModule.dll",
+    "count": 1054,
+    "ptbl": "0x7fe2cfd1d028"
+   },
+   {
+    "i": 27,
+    "addr": "0x7fe2cf489810",
+    "name": "UnityEngine.Physics2DModule.dll",
+    "count": 73,
+    "ptbl": "0x7fe2cfd20c38"
+   },
+   {
+    "i": 28,
+    "addr": "0x7fe2cf489898",
+    "name": "UnityEngine.PhysicsModule.dll",
+    "count": 526,
+    "ptbl": "0x7fe2cfd20f50"
+   },
+   {
+    "i": 29,
+    "addr": "0x7fe2cf48aa30",
+    "name": "UnityEngine.PropertiesModule.dll",
+    "count": 267,
+    "ptbl": "0x7fe2cfd22280"
+   },
+   {
+    "i": 30,
+    "addr": "0x7fe2cf48aab8",
+    "name": "UnityEngine.ScreenCaptureModule.dll",
+    "count": 2,
+    "ptbl": "0x7fe2cfd22b78"
+   },
+   {
+    "i": 31,
+    "addr": "0x7fe2cf48ab40",
+    "name": "UnityEngine.SharedInternalsModule.dll",
+    "count": 67,
+    "ptbl": "0x7fe2cfd22b88"
+   },
+   {
+    "i": 32,
+    "addr": "0x7fe2cf48abc8",
+    "name": "UnityEngine.SpriteMaskModule.dll",
+    "count": 19,
+    "ptbl": "0x7fe2cfd22da0"
+   },
+   {
+    "i": 33,
+    "addr": "0x7fe2cf48ac50",
+    "name": "UnityEngine.TerrainModule.dll",
+    "count": 39,
+    "ptbl": "0x7fe2cfd22e38"
+   },
+   {
+    "i": 34,
+    "addr": "0x7fe2cf48acd8",
+    "name": "UnityEngine.TextRenderingModule.dll",
+    "count": 85,
+    "ptbl": "0x7fe2cfd22f80"
+   },
+   {
+    "i": 35,
+    "addr": "0x7fe2cf48ad60",
+    "name": "UnityEngine.UIModule.dll",
+    "count": 64,
+    "ptbl": "0x7fe2cfd232f8"
+   },
+   {
+    "i": 36,
+    "addr": "0x7fe2cf48ade8",
+    "name": "UnityEngine.UnityWebRequestAssetBundleModule.dll",
+    "count": 9,
+    "ptbl": "0x7fe2cfd234f8"
+   },
+   {
+    "i": 37,
+    "addr": "0x7fe2cf48ae70",
+    "name": "UnityEngine.UnityWebRequestAudioModule.dll",
+    "count": 9,
+    "ptbl": "0x7fe2cfd23540"
+   },
+   {
+    "i": 38,
+    "addr": "0x7fe2cf48af08",
+    "name": "UnityEngine.UnityWebRequestModule.dll",
+    "count": 133,
+    "ptbl": "0x7fe2cfd23588"
+   },
+   {
+    "i": 39,
+    "addr": "0x7fe2cf48af90",
+    "name": "UnityEngine.UnityWebRequestTextureModule.dll",
+    "count": 9,
+    "ptbl": "0x7fe2cfd239b0"
+   },
+   {
+    "i": 40,
+    "addr": "0x7fe2cf48b018",
+    "name": "UnityEngine.UnityWebRequestWWWModule.dll",
+    "count": 12,
+    "ptbl": "0x7fe2cfd239f8"
+   },
+   {
+    "i": 41,
+    "addr": "0x7fe2cf48b0a0",
+    "name": "UnityEngine.VehiclesModule.dll",
+    "count": 29,
+    "ptbl": "0x7fe2cfd23a58"
+   },
+   {
+    "i": 42,
+    "addr": "0x7fe2cf48b128",
+    "name": "UnityEngine.VideoModule.dll",
+    "count": 138,
+    "ptbl": "0x7fe2cfd23b90"
+   },
+   {
+    "i": 43,
+    "addr": "0x7fe2cf48b238",
+    "name": "UnityWebSocket.Runtime.dll",
+    "count": 2,
+    "ptbl": "0x7fe2cfd24008"
+   },
+   {
+    "i": 44,
+    "addr": "0x7fe2cf486218",
+    "name": "Unity.Timeline.dll",
+    "count": 891,
+    "ptbl": "0x7fe2cfd0b248"
+   },
+   {
+    "i": 45,
+    "addr": "0x7fe2cf48b768",
+    "name": "__Generated",
+    "count": 3,
+    "ptbl": "0x7fe2cfd290a0"
+   },
+   {
+    "i": 46,
+    "addr": "0x7fe2cf4803d8",
+    "name": "mscorlib.dll",
+    "count": 12567,
+    "ptbl": "0x7fe2cfce7ad0"
+   },
+   {
+    "i": 47,
+    "addr": "0x7fe2cf480b20",
+    "name": "protobuf-net.dll",
+    "count": 1470,
+    "ptbl": "0x7fe2cfd03a48"
+   },
+   {
+    "i": 48,
+    "addr": "0x7fe2cf48b6e0",
+    "name": "zxing.unity.dll",
+    "count": 2577,
+    "ptbl": "0x7fe2cfd24018"
+   }
+  ],
+  "mr": {
+   "typesCount": 105692,
+   "typesPtr": "0x7fe2cf3aa120",
+   "tc10": 45098,
+   "tc12": 45098,
+   "fieldOffsets": "0x7fe2cf63a770",
+   "sizes": "0x7fe2cf6928c0"
+  },
+  "method": {
+   "module": "Assembly-CSharp.dll",
+   "moduleIndex": 1,
+   "ptbl": "0x7fe2cf6fe198",
+   "rid": 41662,
+   "slot": "0x7fe2cf74f780",
+   "slotRel": "0xa84f780",
+   "ptr": "0x7fe2cc6fbd98",
+   "ptrRel": "0x77fbd98",
+   "expect": "0x7fe2cc6fbd98",
+   "equal": true,
+   "bytes": "               0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F  0123456789ABCDEF\n7fe2cc6fbd98  fe 4f bf a9 73 b2 01 b0 68 ea 47 39 c8 00 00 37  .O..s...h.G9...7"
+  },
+  "rvaBytes": "               0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F  0123456789ABCDEF\n7fe2cc6fbd98  fe 4f bf a9 73 b2 01 b0 68 ea 47 39 c8 00 00 37  .O..s...h.G9...7"
+ }
+]

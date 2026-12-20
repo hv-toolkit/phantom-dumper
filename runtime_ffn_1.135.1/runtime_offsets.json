@@ -1,0 +1,734 @@
+{
+ "schema": "v-runtime-offsets/1",
+ "target": "Garena Free Fire 1.135.1",
+ "package": "com.dts.freefireth",
+ "abi": "arm64-v8a",
+ "device": "MEmu x86_64 Android 9, arm64 image translated by libhoudini",
+ "captured": "2026-12-20T20:54:30+08:00",
+ "capture": {
+  "tool": "frida 16.7.19 python -> remote frida-server (renamed /data/local/tmp/.fsrv) -> session.attach(pid)",
+  "mode": "attach to already-running game (plain am start launch, no spawn gating, no Interceptor hooks)",
+  "pid": 7830,
+  "reads": "/proc/self/maps, NativePointer reads of libil2cpp image + il2cpp heap objects",
+  "stability": "process alive through attach/detach, 9 libil2cpp mappings captured"
+ },
+ "inputs": {
+  "libil2cpp.so": {
+   "bytes": 181345528,
+   "sha256": "e7829e3d448f46032a910a87f673e85bc1d2e16c88195fc3f66e8ac2cb79ad5b"
+  },
+  "global-metadata.dat": {
+   "bytes": 45771520,
+   "sha256": "53a6fd99dc53ce57bc6a793bc3c8f7cffd587f44747405686ac30093ac58379f",
+   "version": 29,
+   "type_defs": 44769,
+   "methods": 345320,
+   "images": 49
+  }
+ },
+ "module": {
+  "elf": "libil2cpp.so ELF64 aarch64",
+  "base_this_run": "0x7fe2c5000000",
+  "note": "base is ASLR per launch; every offset below is an RVA relative to base (base = ELF magic 0x464c457f at base, and base+0xA98DF40 must land in a writable mapping)",
+  "double_mapping": "two images exist: a whole-file r--p mmap and the real PT_LOAD load. The real load base is the one whose base+0xA98DF40 is writable. libil2cpp maps lines are in evidence.maps."
+ },
+ "runtime_offsets": {
+  "guard_byte": {
+   "rva": "0xAD0128B",
+   "in_bss": true,
+   "note": "ldrb w8,[x19,#0x28B] at 0x73FEC74 (GetLocalPlayerUserID prologue): 0 -> run one-time InitBase init (load GOT slot, call 0xA09530C, store 1); 1 -> skip",
+   "observed_early_load": 0,
+   "observed_after_init": 1
+  },
+  "initbase_got_slot": {
+   "rva": "0xA461E38",
+   "holds": "base + 0xA98DF40",
+   "live": "0x7fe2cf98df40",
+   "live_rva": "0xa98df40"
+  },
+  "initbase_global": {
+   "rva": "0xA98DF40",
+   "holds_after_init": "Il2CppClass* COW.GameFacade",
+   "holds_before_init": "0x2001178F (metadata usage token)",
+   "live": "0x7fe2c1d88180",
+   "live_is_heap": "0x7fe2c1a00000-0x7fe2c2200000 rw-p (anonymous)"
+  },
+  "il2cpp_class_layout": {
+   "name_ptr": "0x10",
+   "namespace_ptr": "0x18",
+   "cctor_flag": "0xE0",
+   "static_fields": "0xB8",
+   "note": "name/ns/flag/static_fields verified on the live class object"
+  },
+  "static_field_GetLocalPlayerUserID": {
+   "offset": "0x58",
+   "type": "uint64",
+   "live_value": 0,
+   "live_value_hex": "0x0",
+   "note": "captured at title/login screen before account login; a live guest login was refused server-side (region gate), so the field held 0 this run"
+  },
+  "code_registration": {
+   "rva": "0xA184A60",
+   "modules_count_at": "+0x78 (u32)",
+   "modules_ptr_at": "+0x80 (ptr)",
+   "live_count": 49,
+   "live_modules_ptr": "0x7fe2cf6b1718",
+   "live_modules_ptr_rva": "0xA6B1718"
+  },
+  "metadata_registration": {
+   "rva": "0xA3005D8",
+   "typesCount_at": "+0x30 (u32)",
+   "typesPtr_at": "+0x38",
+   "typedef_counts_at": "+0x50/+0x60 (u32)",
+   "fieldOffsets_at": "+0x58",
+   "sizes_at": "+0x68",
+   "live": {
+    "typesCount": 105005,
+    "typesPtr_rva": "0xA3752F8",
+    "tc10": 44769,
+    "tc12": 44769,
+    "fieldOffsets_rva": "0xA602908",
+    "sizes_rva": "0xA65A010"
+   }
+  },
+  "method_GetLocalPlayerUserID": {
+   "rva": "0x73FEC6C",
+   "token": "0x0600955C",
+   "rid": 38236,
+   "module": "Assembly-CSharp.dll",
+   "module_index": 1,
+   "module_method_count": 308762,
+   "module_ptbl_rva": "0xA6C4DF8",
+   "method_slot_rva": "0xA70F8D0",
+   "live_ptr": "0x7fe2cc3fec6c",
+   "live_ptr_rva": "0x73fec6c",
+   "live_ptr_equals_base_plus_rva": true
+  }
+ },
+ "runtime_values_this_run": {
+  "base": "0x7fe2c5000000",
+  "guard": 1,
+  "GameFacade_class": "0x7fe2c1d88180",
+  "GameFacade_class_name": "GameFacade",
+  "GameFacade_namespace": "COW",
+  "GameFacade_image": "0x7fe2e16eb000",
+  "cctor_flag": 1,
+  "static_fields": "0x7fe2e6681a80",
+  "static_fields_map": "7fe2e6610000-7fe2e66a0000 rw-p 00000000 00:00 0 ",
+  "user_id_field_0x58": 0
+ },
+ "static_cross_check": {
+  "static_libil2cpp": {
+   "guard_file_byte": "n/a (in BSS: segment va 0xA600BC8 filesz 0x6E3418 memsz 0x92F858; 0xAD0128B is in the zero-fill part, not in the file)",
+   "initbase_file_qword": "0x2001178F",
+   "got_file_qword": "0xA98DF40"
+  },
+  "derive_initbase": {
+   "rva": "0x73fec6c",
+   "ok": "0x1",
+   "slot": "0xa461e38",
+   "initbase": "0xa98df40",
+   "staticclass": "0xb8",
+   "field_offset": "0x58",
+   "flag_offset": "0xe0",
+   "deref_addr": "0xa98df40",
+   "static_addr": "0x20011847",
+   "error": null
+  },
+  "derive_initbase_chain_rows": [
+   {
+    "addr": "0x73FEC6C",
+    "mnemonic": "stp",
+    "op_str": "x30, x19, [sp, #-0x10]!",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC70",
+    "mnemonic": "adrp",
+    "op_str": "x19, #0xad01000",
+    "note": "page 0xAD01000"
+   },
+   {
+    "addr": "0x73FEC74",
+    "mnemonic": "ldrb",
+    "op_str": "w8, [x19, #0x28b]",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC78",
+    "mnemonic": "tbnz",
+    "op_str": "w8, #0, #0x73fec90",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC7C",
+    "mnemonic": "adrp",
+    "op_str": "x0, #0xa461000",
+    "note": "page 0xA461000"
+   },
+   {
+    "addr": "0x73FEC80",
+    "mnemonic": "ldr",
+    "op_str": "x0, [x0, #0xe38]",
+    "note": "GOT slot 0xA461E38 -> InitBase 0xA98DF40"
+   },
+   {
+    "addr": "0x73FEC84",
+    "mnemonic": "bl",
+    "op_str": "#0xa09530c",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC88",
+    "mnemonic": "mov",
+    "op_str": "w8, #1",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC8C",
+    "mnemonic": "strb",
+    "op_str": "w8, [x19, #0x28b]",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC90",
+    "mnemonic": "mov",
+    "op_str": "w0, #0x2e0",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC94",
+    "mnemonic": "mov",
+    "op_str": "x1, xzr",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC98",
+    "mnemonic": "bl",
+    "op_str": "#0x8ca74ec",
+    "note": ""
+   },
+   {
+    "addr": "0x73FEC9C",
+    "mnemonic": "tbz",
+    "op_str": "w0, #0, #0x73fecbc",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECA0",
+    "mnemonic": "mov",
+    "op_str": "w0, #0x2e0",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECA4",
+    "mnemonic": "mov",
+    "op_str": "x1, xzr",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECA8",
+    "mnemonic": "bl",
+    "op_str": "#0x8ca75a0",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECAC",
+    "mnemonic": "cbz",
+    "op_str": "x0, #0x73fece8",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECB0",
+    "mnemonic": "mov",
+    "op_str": "x1, xzr",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECB4",
+    "mnemonic": "ldp",
+    "op_str": "x30, x19, [sp], #0x10",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECB8",
+    "mnemonic": "b",
+    "op_str": "#0x886dc0c",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECBC",
+    "mnemonic": "adrp",
+    "op_str": "x19, #0xa461000",
+    "note": "page 0xA461000"
+   },
+   {
+    "addr": "0x73FECC0",
+    "mnemonic": "ldr",
+    "op_str": "x19, [x19, #0xe38]",
+    "note": "GOT slot 0xA461E38 -> 0xA98DF40"
+   },
+   {
+    "addr": "0x73FECC4",
+    "mnemonic": "ldr",
+    "op_str": "x0, [x19]",
+    "note": "deref InitBase [0xA98DF40]"
+   },
+   {
+    "addr": "0x73FECC8",
+    "mnemonic": "ldr",
+    "op_str": "w8, [x0, #0xe0]",
+    "note": "init flag +0xE0 (32-bit)"
+   },
+   {
+    "addr": "0x73FECCC",
+    "mnemonic": "cbnz",
+    "op_str": "w8, #0x73fecd8",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECD0",
+    "mnemonic": "bl",
+    "op_str": "#0xa095484",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECD4",
+    "mnemonic": "ldr",
+    "op_str": "x0, [x19]",
+    "note": "deref InitBase [0xA98DF40]"
+   },
+   {
+    "addr": "0x73FECD8",
+    "mnemonic": "ldr",
+    "op_str": "x8, [x0, #0xb8]",
+    "note": "StaticClass +0xB8 (load [0x20011847])"
+   },
+   {
+    "addr": "0x73FECDC",
+    "mnemonic": "ldr",
+    "op_str": "x0, [x8, #0x58]",
+    "note": "field offset +0x58 (load [0x58])"
+   },
+   {
+    "addr": "0x73FECE0",
+    "mnemonic": "ldp",
+    "op_str": "x30, x19, [sp], #0x10",
+    "note": ""
+   },
+   {
+    "addr": "0x73FECE4",
+    "mnemonic": "ret",
+    "op_str": "",
+    "note": ""
+   }
+  ],
+  "code_registration_static": {
+   "count": 49,
+   "modules_ptr_rva": "0xA6B1718"
+  },
+  "metadata_registration_static": {
+   "typesCount": 105005,
+   "typesPtr_rva": "0xA3752F8",
+   "tc10": 44769,
+   "tc12": 44769,
+   "fieldOffsets_rva": "0xA602908",
+   "sizes_rva": "0xA65A010"
+  },
+  "modules_count_ptbl_match": true,
+  "modules_name_match": 37,
+  "modules_name_mismatch": [
+   {
+    "i": 4,
+    "live_name": "Firebase.App.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 5,
+    "live_name": "Firebase.Crashlytics.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 8,
+    "live_name": "IFix.Core.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 10,
+    "live_name": "System.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 12,
+    "live_name": "System.Core.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 19,
+    "live_name": "UnityEngine.dll",
+    "static_decoded_name": "\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r\r\f\u000b\f\u0001\f\u001f\f\u0015\f\u0013\f)\f'\f=\f;\f1\fO\fE\fC\fY\fW\fm\fk\fa\f\fu\fs\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f\r8MRq\r\u0004\u0019.Nj\r\u0002\u001b\u0010)&U?U:1LUK@UUUUUUY\r\u000b\u0001\u001f\u0015\u00134)44444$\"4444448\r\u0001\u0019\u0011)\r(41�m�ϱ��\u0010L\"\r\r5\r\r+G\r^\r'8Zz\n\u0007\r-\r\r.\r9L\rIJ\rG\r@\r]\r\r\r\r^0MNKDAB_XUVSlijg}"
+   },
+   {
+    "i": 26,
+    "live_name": "UnityEngine.ParticleSystemModule.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 27,
+    "live_name": "UnityEngine.Physics2DModule.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 28,
+    "live_name": "UnityEngine.PhysicsModule.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 32,
+    "live_name": "UnityEngine.SpriteMaskModule.dll",
+    "static_decoded_name": "\u000e\r\rw\u000fZ\fZ\fZ\fZ\f\r\r�\u000e"
+   },
+   {
+    "i": 39,
+    "live_name": "UnityEngine.UnityWebRequestTextureModule.dll",
+    "static_decoded_name": ""
+   },
+   {
+    "i": 43,
+    "live_name": "UnityWebSocket.Runtime.dll",
+    "static_decoded_name": ""
+   }
+  ],
+  "modules_count": 49,
+  "metadata_registration_live_match": true,
+  "method_bytes_file": "fe4fbfa913c801f0682e4a39c8000037",
+  "method_bytes_live": "fe4fbfa913c801f0682e4a39c8000037",
+  "method_bytes_match": true,
+  "method_ptr_match": true
+ },
+ "modules": [
+  {
+   "i": 0,
+   "name": "Assembly-CSharp-firstpass.dll",
+   "count": 5321,
+   "ptbl_rva": "0xA6BA700"
+  },
+  {
+   "i": 1,
+   "name": "Assembly-CSharp.dll",
+   "count": 308762,
+   "ptbl_rva": "0xA6C4DF8"
+  },
+  {
+   "i": 2,
+   "name": "ECAPackage.dll",
+   "count": 280,
+   "ptbl_rva": "0xA921958"
+  },
+  {
+   "i": 3,
+   "name": "Firebase.Analytics.dll",
+   "count": 196,
+   "ptbl_rva": "0xA922348"
+  },
+  {
+   "i": 4,
+   "name": "",
+   "count": 785,
+   "ptbl_rva": "0xA922968",
+   "live_name": "Firebase.App.dll",
+   "name_match": false
+  },
+  {
+   "i": 5,
+   "name": "",
+   "count": 242,
+   "ptbl_rva": "0xA9241F0",
+   "live_name": "Firebase.Crashlytics.dll",
+   "name_match": false
+  },
+  {
+   "i": 6,
+   "name": "Firebase.Messaging.dll",
+   "count": 291,
+   "ptbl_rva": "0xA924980"
+  },
+  {
+   "i": 7,
+   "name": "Firebase.Platform.dll",
+   "count": 209,
+   "ptbl_rva": "0xA925298"
+  },
+  {
+   "i": 8,
+   "name": "",
+   "count": 227,
+   "ptbl_rva": "0xA925920",
+   "live_name": "IFix.Core.dll",
+   "name_match": false
+  },
+  {
+   "i": 9,
+   "name": "Mono.Security.dll",
+   "count": 63,
+   "ptbl_rva": "0xACA23E0"
+  },
+  {
+   "i": 10,
+   "name": "",
+   "count": 1736,
+   "ptbl_rva": "0xACC2638",
+   "live_name": "System.dll",
+   "name_match": false
+  },
+  {
+   "i": 11,
+   "name": "System.Configuration.dll",
+   "count": 17,
+   "ptbl_rva": "0xACC17C8"
+  },
+  {
+   "i": 12,
+   "name": "",
+   "count": 367,
+   "ptbl_rva": "0xACC1850",
+   "live_name": "System.Core.dll",
+   "name_match": false
+  },
+  {
+   "i": 13,
+   "name": "System.Xml.dll",
+   "count": 40,
+   "ptbl_rva": "0xACC23C8"
+  },
+  {
+   "i": 14,
+   "name": "UnityEngine.AIModule.dll",
+   "count": 8,
+   "ptbl_rva": "0xACC7B20"
+  },
+  {
+   "i": 15,
+   "name": "UnityEngine.AndroidJNIModule.dll",
+   "count": 522,
+   "ptbl_rva": "0xACC7B60"
+  },
+  {
+   "i": 16,
+   "name": "UnityEngine.AnimationModule.dll",
+   "count": 888,
+   "ptbl_rva": "0xACC8BB0"
+  },
+  {
+   "i": 17,
+   "name": "UnityEngine.AssetBundleModule.dll",
+   "count": 28,
+   "ptbl_rva": "0xACCAB80"
+  },
+  {
+   "i": 18,
+   "name": "UnityEngine.AudioModule.dll",
+   "count": 260,
+   "ptbl_rva": "0xACCAC60"
+  },
+  {
+   "i": 19,
+   "name": "\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r�\r\r\f\u000b\f\u0001\f\u001f\f\u0015\f\u0013\f)\f'\f=\f;\f1\fO\fE\fC\fY\fW\fm\fk\fa\f\fu\fs\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f�\f\r8MRq\r\u0004\u0019.Nj\r\u0002\u001b\u0010)&U?U:1LUK@UUUUUUY\r\u000b\u0001\u001f\u0015\u00134)44444$\"4444448\r\u0001\u0019\u0011)\r(41�m�ϱ��\u0010L\"\r\r5\r\r+G\r^\r'8Zz\n\u0007\r-\r\r.\r9L\rIJ\rG\r@\r]\r\r\r\r^0MNKDAB_XUVSlijg}",
+   "count": 1,
+   "ptbl_rva": "0xACDEA08",
+   "live_name": "UnityEngine.dll",
+   "name_match": false
+  },
+  {
+   "i": 20,
+   "name": "UnityEngine.CoreModule.dll",
+   "count": 4577,
+   "ptbl_rva": "0xACCB590"
+  },
+  {
+   "i": 21,
+   "name": "UnityEngine.DirectorModule.dll",
+   "count": 61,
+   "ptbl_rva": "0xACD6B20"
+  },
+  {
+   "i": 22,
+   "name": "UnityEngine.IMGUIModule.dll",
+   "count": 288,
+   "ptbl_rva": "0xACD6D38"
+  },
+  {
+   "i": 23,
+   "name": "UnityEngine.ImageConversionModule.dll",
+   "count": 6,
+   "ptbl_rva": "0xACD6D08"
+  },
+  {
+   "i": 24,
+   "name": "UnityEngine.InputLegacyModule.dll",
+   "count": 100,
+   "ptbl_rva": "0xACD7638"
+  },
+  {
+   "i": 25,
+   "name": "UnityEngine.JSONSerializeModule.dll",
+   "count": 6,
+   "ptbl_rva": "0xACD7A08"
+  },
+  {
+   "i": 26,
+   "name": "",
+   "count": 1054,
+   "ptbl_rva": "0xACD7A38",
+   "live_name": "UnityEngine.ParticleSystemModule.dll",
+   "name_match": false
+  },
+  {
+   "i": 27,
+   "name": "",
+   "count": 73,
+   "ptbl_rva": "0xACDB648",
+   "live_name": "UnityEngine.Physics2DModule.dll",
+   "name_match": false
+  },
+  {
+   "i": 28,
+   "name": "",
+   "count": 525,
+   "ptbl_rva": "0xACDB960",
+   "live_name": "UnityEngine.PhysicsModule.dll",
+   "name_match": false
+  },
+  {
+   "i": 29,
+   "name": "UnityEngine.PropertiesModule.dll",
+   "count": 267,
+   "ptbl_rva": "0xACDCC88"
+  },
+  {
+   "i": 30,
+   "name": "UnityEngine.ScreenCaptureModule.dll",
+   "count": 2,
+   "ptbl_rva": "0xACDD580"
+  },
+  {
+   "i": 31,
+   "name": "UnityEngine.SharedInternalsModule.dll",
+   "count": 67,
+   "ptbl_rva": "0xACDD590"
+  },
+  {
+   "i": 32,
+   "name": "\u000e\r\rw\u000fZ\fZ\fZ\fZ\f\r\r�\u000e",
+   "count": 19,
+   "ptbl_rva": "0xACDD7A8",
+   "live_name": "UnityEngine.SpriteMaskModule.dll",
+   "name_match": false
+  },
+  {
+   "i": 33,
+   "name": "UnityEngine.TerrainModule.dll",
+   "count": 39,
+   "ptbl_rva": "0xACDD840"
+  },
+  {
+   "i": 34,
+   "name": "UnityEngine.TextRenderingModule.dll",
+   "count": 85,
+   "ptbl_rva": "0xACDD988"
+  },
+  {
+   "i": 35,
+   "name": "UnityEngine.UIModule.dll",
+   "count": 64,
+   "ptbl_rva": "0xACDDD00"
+  },
+  {
+   "i": 36,
+   "name": "UnityEngine.UnityWebRequestAssetBundleModule.dll",
+   "count": 9,
+   "ptbl_rva": "0xACDDF00"
+  },
+  {
+   "i": 37,
+   "name": "UnityEngine.UnityWebRequestAudioModule.dll",
+   "count": 9,
+   "ptbl_rva": "0xACDDF48"
+  },
+  {
+   "i": 38,
+   "name": "UnityEngine.UnityWebRequestModule.dll",
+   "count": 133,
+   "ptbl_rva": "0xACDDF90"
+  },
+  {
+   "i": 39,
+   "name": "",
+   "count": 9,
+   "ptbl_rva": "0xACDE3B8",
+   "live_name": "UnityEngine.UnityWebRequestTextureModule.dll",
+   "name_match": false
+  },
+  {
+   "i": 40,
+   "name": "UnityEngine.UnityWebRequestWWWModule.dll",
+   "count": 12,
+   "ptbl_rva": "0xACDE400"
+  },
+  {
+   "i": 41,
+   "name": "UnityEngine.VehiclesModule.dll",
+   "count": 29,
+   "ptbl_rva": "0xACDE460"
+  },
+  {
+   "i": 42,
+   "name": "UnityEngine.VideoModule.dll",
+   "count": 138,
+   "ptbl_rva": "0xACDE598"
+  },
+  {
+   "i": 43,
+   "name": "",
+   "count": 2,
+   "ptbl_rva": "0xACDEA10",
+   "live_name": "UnityWebSocket.Runtime.dll",
+   "name_match": false
+  },
+  {
+   "i": 44,
+   "name": "Unity.Timeline.dll",
+   "count": 891,
+   "ptbl_rva": "0xACC5D28"
+  },
+  {
+   "i": 45,
+   "name": "__Generated",
+   "count": 3,
+   "ptbl_rva": "0xACE3AA8"
+  },
+  {
+   "i": 46,
+   "name": "mscorlib.dll",
+   "count": 12562,
+   "ptbl_rva": "0xACA25D8"
+  },
+  {
+   "i": 47,
+   "name": "protobuf-net.dll",
+   "count": 1470,
+   "ptbl_rva": "0xACBE528"
+  },
+  {
+   "i": 48,
+   "name": "zxing.unity.dll",
+   "count": 2577,
+   "ptbl_rva": "0xACDEA20"
+  }
+ ],
+ "evidence": {
+  "raw_live_attach": "raw_live_attach.json",
+  "maps_lines": 9,
+  "sc_head_hexdump": "               0  1  2  3  4  5  6  7  8  9  A  B  C  D  E  F  0123456789ABCDEF\n7fe2e6681a80  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................\n7fe2e6681a90  80 2f 68 e6 e2 7f 00 00 c0 76 66 e6 e2 7f 00 00  ./h......vf.....\n7fe2e6681aa0  00 d2 c8 e8 e2 7f 00 00 b0 ee 67 e6 e2 7f 00 00  ..........g.....\n7fe2e6681ab0  a0 c5 67 e6 e2 7f 00 00 c0 2f 68 e6 e2 7f 00 00  ..g....../h.....\n7fe2e6681ac0  20 77 66 e6 e2 7f 00 00 00 00 00 00 00 00 00 00   wf.............\n7fe2e6681ad0  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................\n7fe2e6681ae0  00 00 00 00 00 00 00 00                          ........"
+ }
+}

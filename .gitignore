@@ -1,0 +1,38 @@
+# ── Local target binaries and generated dumps (multi-GB) ────────────────
+/input/
+/input_ff/
+/input_codm/
+/outputs_*/
+
+# ── IDA local session artifacts ─────────────────────────────────────────
+/ida/functions.tsv
+/ida/ida_export_error.txt
+/ida_backup/
+
+# ── Machine-local state ─────────────────────────────────────────────────
+/settings.json
+/tools/ida_http.session.json
+
+# ── Python ──────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# ── Editors / OS ────────────────────────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Scratch ─────────────────────────────────────────────────────────────
+*.tmp
+*.bak
