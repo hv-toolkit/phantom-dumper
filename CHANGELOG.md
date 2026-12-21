@@ -107,17 +107,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `EmulatorSession.attach(auto_start=True)`): when no device is online the
     dumper scans the host for installed launchers — LDPlayer (`dnplayer.exe`),
     BlueStacks (`HD-Player.exe`), MuMu (`MuMuPlayer.exe` / `NemuPlayer.exe`),
-    Nox (`Nox.exe`), MEmu (`MEmu.exe`), Genymotion (`genymotion.exe` /
+    Nox (`Nox.exe`), MEmu (`memuc.exe start -n <vm>` for each VM listed by
+    `memuc listvms`, falling back to `MEmu.exe`), Genymotion (`genymotion.exe` /
     `player.exe`), Android AVD (`emulator.exe -avd <name>` from each `*.ini`
     in the AVD home) and Waydroid (`waydroid session start`) under
     `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%` and the
     `C:`/`D:`/`E:` roots (plus `ANDROID_HOME`/`ANDROID_SDK_ROOT` and PATH) —
     spawns the chosen launcher detached, then polls `adb devices` + the
-    profile's TCP endpoints until the device is online. New structured codes:
+    profile's TCP endpoints until the device is online. Hand-off launchers
+    (`memuc.exe`) carry `handoff: True`: their immediate exit is ignored and
+    the wait runs to `--boot-wait`; other launchers get an 8 s grace after
+    exiting and fail only once no matching device (any state, incl. `offline`)
+    has been visible for that window. New structured codes:
     `emulator_not_installed` (nothing installed / explicit exe missing — hint
     logged, then the regular `no_device` / `device_not_found` error),
-    `emulator_start_failed` (launcher exited early), `emulator_timeout`
-    (`--boot-wait`, default 90 s).
+    `emulator_start_failed` (launcher exited and no device appeared after the
+    grace), `emulator_timeout` (`--boot-wait`, default 90 s).
   - Structured `EmulatorError(message, hint, code)`: `adb_missing`, `no_device`,
     `device_not_found`, `device_offline`, `emulator_not_installed`,
     `emulator_start_failed`, `emulator_timeout`, `root_denied`, `bundle_missing`,
@@ -145,20 +150,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     --launch --wait --pipeline --va-base]`, `selftest [--verbose]`; attach
     commands auto-start by default and accept `--no-start`, `--emu-exe`,
     `--boot-wait`.
-  - `core.emulator._selftest`: 29 checks on in-memory fakes (no adb/emulator
+  - `core.emulator._selftest`: 31 checks on in-memory fakes (no adb/emulator
     required), including launcher find/start/not-installed/missing-exe/
-    early-exit/timeout, `ensure_device`, and `attach(auto_start=True)`.
-- **Tests**: 46 offline unit tests — synthetic v23 stock/compact metadata,
+    early-exit/timeout, `ensure_device`, `attach(auto_start=True)`,
+    `memuc listvms` parsing and the MEmu hand-off wait past the exit grace.
+- **Tests**: 47 offline unit tests — synthetic v23 stock/compact metadata,
   field-offset precedence per version, generic `Offsets.hpp` builder
   (including `build_for()` taking the generic path on the MAX reference
   target, and struct-relative value-type offsets + conventions block),
   IDA target manifest, dependency auto-install and pip-failure paths,
-  settings example ↔ defaults parity, and 21 emulator tests (endpoint table,
+  settings example ↔ defaults parity, and 22 emulator tests (endpoint table,
   discovery, attach error codes, root modes, maps/regions, ABIs/native bridge,
   split classification/selection, AXML/APK/bundle manifests, install retries
   and failures, launch, runtime dump memory ELF32 + auto→installed fallback,
   runtime error codes, ELF32 memdump header/soname, host launcher discovery +
-  spawn/wait/error paths + `attach(auto_start=True)`). `app.py --selftest` is
+  spawn/wait/error paths + `attach(auto_start=True)`, MEmu `memuc.exe`
+  candidates + hand-off/grace wait). `app.py --selftest` is
   now 51 checks (Emulator tab widgets, missing-adb error hint without traceback,
   install-without-bundle clean error, Start Emulator missing-exe hint + start
   UI render).
@@ -170,12 +177,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
 - GUI header subtitle now reads `metadata v23–v31`.
 - Docs, tool README and PR/issue templates reflect the standalone pipeline
-  (46 offline tests, 51-check GUI selftest, 29-check emulator selftest,
+  (47 offline tests, 51-check GUI selftest, 31-check emulator selftest,
   v23–v31 metadata, generic `Offsets.hpp`, emulator attach/auto-start/install/
   runtime dump, 11 tabs, 19 settings keys).
 
 ### Fixed
 
+- **MEmu auto-start on a live host** (`core/emulator.py`): the GUI launcher
+  `MEmu.exe` exited `0xC0000409` (STATUS_STACK_BUFFER_OVERRUN) after handing
+  the VM to `MEmuSVC`, tearing down the VM it had just booted, and the old
+  `wait_for_device` treated any launcher exit as instant
+  `emulator_start_failed`. `emulator_programs()` now enumerates VMs with
+  `memuc.exe listvms` and prefers `memuc.exe start -n <vm>` candidates
+  (`handoff: True`), falling back to `MEmu.exe` when `memuc.exe` or the VM
+  list is unavailable. `wait_for_device(..., exit_grace=8.0)` gives
+  non-handoff launchers an 8 s grace (a matching device in any state,
+  including `offline`, keeps the wait alive) and ignores the exit entirely for
+  hand-off launchers until `--boot-wait`. Verified live: `memuc.exe start -n
+  MEmu` → `127.0.0.1:21503` online (Android 9 SDK 28, x86_64 + ARM native
+  bridge, density 300), `core.emulator devices` / `info` attach cleanly.
 - **32-bit `dump.cs` value-type offsets** (`core/dumpers.py`): the instance
   field offset adjustment subtracted a hardcoded `16` instead of the pointer
   header (`ic.L.header`: `0x10` on 64-bit, `0x8` on 32-bit), producing negative

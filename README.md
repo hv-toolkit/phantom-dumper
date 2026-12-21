@@ -54,9 +54,9 @@
 - 🔐 **Metadata v23–v31 with ACE support.** Packed/encrypted `global-metadata.dat` (marker `0x12724394`: XOR-0x66 stripes + AES-128-CBC block) is decoded in memory; plain v23–v31 files load directly (v23 stock and compact mobile profiles auto-detected per file).
 - 📌 **Reproducible, hash-locked outputs.** The Free Fire MAX 2.135.1 reference set (including the full generic `Offsets.hpp`) is pinned by SHA-256 and checked by dedicated verifiers and offline unit tests; the canonical 401-label template remains a locked legacy fixture.
 - 🖥️ **Desktop GUI plus scriptable CLI.** Eleven tkinter tabs share one engine with the `tools/` scripts and `python -m core.*` entry points.
-- 📲 **Emulator attach, auto-start, install and runtime dump.** `core/adb.py` + `core/emulator.py` discover LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Waydroid and AVD instances (32 deduped endpoints, TCP-probed before `adb connect`), auto-start an installed host launcher when no device is online (LDPlayer `dnplayer.exe`, BlueStacks `HD-Player.exe`, MuMu, Nox, MEmu, Genymotion, Android AVD `emulator.exe -avd <name>`, Waydroid — or an explicit `emulator_exe`), install an APK/XAPK with ABI + density split selection, launch it, and dump `libil2cpp.so` + `global-metadata.dat` from root `/proc/<pid>/mem` (ELF32 + ELF64) or — with no root — from the installed APK splits. Every failure is a structured error with a hint (`adb_missing`, `device_offline`, `emulator_not_installed`, `emulator_timeout`, `root_denied`, `no_matching_abi`, `INSTALL_FAILED_*`, …), never a traceback.
+- 📲 **Emulator attach, auto-start, install and runtime dump.** `core/adb.py` + `core/emulator.py` discover LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Waydroid and AVD instances (32 deduped endpoints, TCP-probed before `adb connect`), auto-start an installed host launcher when no device is online (LDPlayer `dnplayer.exe`, BlueStacks `HD-Player.exe`, MuMu, Nox, MEmu `memuc.exe start -n <vm>` with `MEmu.exe` fallback, Genymotion, Android AVD `emulator.exe -avd <name>`, Waydroid — or an explicit `emulator_exe`), install an APK/XAPK with ABI + density split selection, launch it, and dump `libil2cpp.so` + `global-metadata.dat` from root `/proc/<pid>/mem` (ELF32 + ELF64) or — with no root — from the installed APK splits. Every failure is a structured error with a hint (`adb_missing`, `device_offline`, `emulator_not_installed`, `emulator_timeout`, `root_denied`, `no_matching_abi`, `INSTALL_FAILED_*`, …), never a traceback.
 - 📦 **Zero-setup dependencies.** Missing `capstone==5.0.7` or an ACE AES backend (`cryptography` / `pycryptodome`) is pip-installed on first use through `core/deps.py`; if pip cannot run (offline, PEP 668) the dump still completes with InitBase marked not derived.
-- ✅ **Built-in verification.** A 51-check GUI selftest, 46 offline unit tests, a 29-check emulator selftest, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
+- ✅ **Built-in verification.** A 51-check GUI selftest, 47 offline unit tests, a 31-check emulator selftest, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
 
 ### 📊 At a glance
 
@@ -67,7 +67,7 @@
 | 📦 **Inputs** | `libil2cpp.so` + `global-metadata.dat` · XAPK / APK / APKS / ZIP · ADB-connected emulator / device |
 | 📄 **Outputs** | `dump.cs` · `script.json` · `stringliteral.json` · `il2cpp.h` · `Offsets.hpp` |
 | 🖥️ **Interface** | 11-tab tkinter GUI + CLI (`tools/`, `python -m core.*`) |
-| 🧪 **Tests** | 51-check selftest · 46 offline unit tests · 29-check emulator selftest · locked SHA-256 baselines |
+| 🧪 **Tests** | 51-check selftest · 47 offline unit tests · 31-check emulator selftest · locked SHA-256 baselines |
 | ⚖️ **License** | MIT © 2026 hv-toolkit |
 
 ### 🧠 How it works in one paragraph
@@ -87,7 +87,7 @@
 - [x] Live memory capture (`core.memdump`, Windows + ELF64/ELF32)
 - [x] IDA Pro bridge + cross-check + MCP pull
 - [x] full metadata-driven `Offsets.hpp` builder (every target, MAX included) + locked legacy template
-- [x] 46 unit tests · 51-check selftest · 29-check emulator selftest · locked hash baselines
+- [x] 47 unit tests · 51-check selftest · 31-check emulator selftest · locked hash baselines
 - [x] CI (Windows + Ubuntu) · CodeQL · Dependabot · issue/PR templates
 - [x] Docs, MIT license, citation, security policy, code of conduct
 
@@ -111,9 +111,9 @@ or double-click `run.bat` (`cd /d "%~dp0"` → `python app.py %*`).
 Run the checks:
 
 ```powershell
-python -m unittest discover -s tests -v   # 46 offline unit tests — works on a fresh clone
+python -m unittest discover -s tests -v   # 47 offline unit tests — works on a fresh clone
 python app.py --selftest                  # 51-check GUI + worker selftest (needs the reference input pair)
-python -m core.emulator selftest          # 29-check emulator selftest (runs on in-memory fakes, no adb needed)
+python -m core.emulator selftest          # 31-check emulator selftest (runs on in-memory fakes, no adb needed)
 python -m core.emulator doctor            # live host report: adb candidates, installed launchers, devices
 ```
 
@@ -245,12 +245,12 @@ python -m core.emulator install <bundle> [--launch]               # install APK 
 python -m core.emulator launch <package> [--activity .MainActivity]
 python -m core.emulator dump [--package <pkg>] [--mode auto|memory|installed] [--out <dir>]
                               [--launch] [--wait 20] [--pipeline] [--va-base 0x0]
-python -m core.emulator selftest [--verbose]                      # 29 checks on in-memory fakes, no adb needed
+python -m core.emulator selftest [--verbose]                      # 31 checks on in-memory fakes, no adb needed
 ```
 
 Common flags: `--adb <path>` (override auto-detect), `--serial <serial>` (default: first online device). `info` / `install` / `launch` / `dump` auto-start an installed emulator when no device is online — pass `--no-start` to keep the plain `no_device` / `device_not_found` errors; `--emu-exe <exe>` picks the launcher and `--boot-wait <sec>` (default 90) bounds the wait.
 
-**Auto-start the host emulator** (`emulator_programs`, `find_emulator`, `start_emulator`, `ensure_device`, `EmulatorSession.attach(auto_start=True)`): when no device is online the dumper scans the host for installed launchers — LDPlayer (`dnplayer.exe`), BlueStacks (`HD-Player.exe`), MuMu (`MuMuPlayer.exe` / `NemuPlayer.exe`), Nox (`Nox.exe`), MEmu (`MEmu.exe`), Genymotion (`genymotion.exe` / `player.exe`), Android AVD (`emulator.exe -avd <name>` for each `*.ini` under the AVD home) and Waydroid (`waydroid session start` from PATH) — under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%` and the `C:`/`D:`/`E:` roots (plus `ANDROID_HOME`/`ANDROID_SDK_ROOT` and PATH on every OS). The chosen launcher is spawned detached, then `adb devices` + profile-scoped TCP probes are polled until the device is online. Failures stay structured: `emulator_not_installed` (nothing installed / explicit exe missing — logged with a hint, then the regular `no_device` / `device_not_found` error), `emulator_start_failed` (launcher exited before a device appeared), `emulator_timeout` (still booting after `--boot-wait`). `emulator_exe` in settings (or `--emu-exe` / `--profile`) overrides auto-detection.
+**Auto-start the host emulator** (`emulator_programs`, `find_emulator`, `start_emulator`, `ensure_device`, `EmulatorSession.attach(auto_start=True)`): when no device is online the dumper scans the host for installed launchers — LDPlayer (`dnplayer.exe`), BlueStacks (`HD-Player.exe`), MuMu (`MuMuPlayer.exe` / `NemuPlayer.exe`), Nox (`Nox.exe`), MEmu (`memuc.exe start -n <vm>` for each VM from `memuc listvms`, falling back to `MEmu.exe`), Genymotion (`genymotion.exe` / `player.exe`), Android AVD (`emulator.exe -avd <name>` for each `*.ini` under the AVD home) and Waydroid (`waydroid session start` from PATH) — under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%` and the `C:`/`D:`/`E:` roots (plus `ANDROID_HOME`/`ANDROID_SDK_ROOT` and PATH on every OS). The chosen launcher is spawned detached, then `adb devices` + profile-scoped TCP probes are polled until the device is online. Hand-off launchers (`memuc.exe`) exit immediately while the backend VM boots, so their early exit is ignored and the wait runs to `--boot-wait`; other launchers get an 8 s grace after exiting, and only fail once no matching device (any state, including `offline`) has been visible for that window. Failures stay structured: `emulator_not_installed` (nothing installed / explicit exe missing — logged with a hint, then the regular `no_device` / `device_not_found` error), `emulator_start_failed` (launcher exited and no device appeared after the grace), `emulator_timeout` (still booting after `--boot-wait`). `emulator_exe` in settings (or `--emu-exe` / `--profile`) overrides auto-detection.
 
 **Profiles and discovery** (`core/emulator.py`, `core/adb.py`): 32 deduped endpoints across LDPlayer (8: `5555+2n`), BlueStacks (6: `5555+10n`), MuMu (7: `7555`, `16384+32n`), Nox (5: `62001`, `62025–62028`), MEmu (5: `21503+10n`), Genymotion (2: `192.168.56.101/102:5555`) and Waydroid (1: `192.168.240.112:5555`); AVD serials `emulator-5554/5556/5558` come straight from `adb devices -l`. Discovery lists `adb devices -l` first, then TCP-prechecks each known port (0.2 s) before calling `adb connect` (never blind-connects dead ports), and tags every row with its profile + a state hint (`offline` → wait/scan again, `unauthorized` → accept the USB-debugging prompt, …). `adb` is located from PATH, `ADB_PATH`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `%LOCALAPPDATA%\Android\Sdk\platform-tools` and common LDPlayer / BlueStacks / MuMu / Nox / MEmu folders; `adb_path` overrides.
 
@@ -409,11 +409,11 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 | `python tools/probe.py` | CR/MR discovery probe on `input/` |
 | `python -m core.xapk info <archive>` / `extract <archive> [dest]` | Inspect / extract an XAPK, APK, APKS or ZIP |
 | `python -m core.memdump processes` / `dump <pid> <outdir>` / `selftest` | Live attach and file-backed replay |
-| `python -m core.emulator programs` / `doctor` / `start` / `devices` / `info` / `install <bundle>` / `launch <pkg>` / `dump` / `selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump (memory or installed splits), 29-check selftest |
+| `python -m core.emulator programs` / `doctor` / `start` / `devices` / `info` / `install <bundle>` / `launch <pkg>` / `dump` / `selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump (memory or installed splits), 31-check selftest |
 | `python -m core.ida_bridge status` / `summary` / `pull` / `crosscheck` | IDA export bridge |
 | `python tools/ida_export.py` (inside IDA) | Export functions/probes/pseudocode to `ida/` |
 | `python tools/ida_http.py` | Minimal Streamable-HTTP MCP client used by the pull path |
-| `python -m unittest discover -s tests -v` | 46 offline unit tests |
+| `python -m unittest discover -s tests -v` | 47 offline unit tests |
 
 ---
 
@@ -424,8 +424,8 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 | Gate | Result (2026-12-21) |
 |------|------------------------------|
 | `python app.py --selftest` | **PASS — 51 checks** (tabs, header, cards, ABI switching, synthetic dual-ABI XAPK import, AOB, InitBase derive, Emulator tab widgets, missing-adb error hint without traceback, install-without-bundle clean error, Start Emulator missing-exe error hint + start UI render, settings restored) |
-| `python -m unittest discover -s tests -v` | **46 tests OK** (template lock, 401 labels, offsets build hash, row semantics, generic `Offsets.hpp` builder incl. struct-relative value-type offsets + conventions block, `build_for()` generic path on the reference target, v23 stock/compact parser, field-offset precedence, IDA manifest, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, deps bootstrap, emulator endpoints/discovery/attach errors/root modes/maps/ABI+splits/AXML/install/launch/runtime dump/ELF32 memdump, host launcher discovery + spawn/wait/error paths + attach auto-start, settings example ↔ defaults, repo hygiene) |
-| `python -m core.emulator selftest` | **29/29 checks passed** (endpoint table, discovery + connect, attach + info + root, install + launch, runtime dump memory ELF32, auto→installed ELF64 fallback, structured install failure, launcher find/start/not-installed/missing-exe/early-exit/timeout, ensure_device, attach auto-start + no-install fallback) |
+| `python -m unittest discover -s tests -v` | **47 tests OK** (template lock, 401 labels, offsets build hash, row semantics, generic `Offsets.hpp` builder incl. struct-relative value-type offsets + conventions block, `build_for()` generic path on the reference target, v23 stock/compact parser, field-offset precedence, IDA manifest, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, deps bootstrap, emulator endpoints/discovery/attach errors/root modes/maps/ABI+splits/AXML/install/launch/runtime dump/ELF32 memdump, host launcher discovery + spawn/wait/error paths + attach auto-start, MEmu `memuc` VM list + hand-off wait, settings example ↔ defaults, repo hygiene) |
+| `python -m core.emulator selftest` | **31/31 checks passed** (endpoint table, discovery + connect, attach + info + root, install + launch, runtime dump memory ELF32, auto→installed ELF64 fallback, structured install failure, launcher find/start/not-installed/missing-exe/early-exit/timeout, ensure_device, attach auto-start + no-install fallback, `memuc listvms` parse, hand-off wait past grace) |
 | `python -m core.emulator doctor` | Live host report: adb candidates, installed emulator launchers, devices (no fakes) |
 | `python tools/verify_offsets.py` | `bytes=30422272 lines=346433 CRLF=346433 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | `python tools/verify_json.py` | `script.json` 341,437 entries; address multiset matches `dump.cs` RVAs; `VA = RVA + 0xA80AC000`; RVA→offset mapping clean |
@@ -477,7 +477,7 @@ phantom-dumper/
 │   ├── ida_http.py           Streamable-HTTP MCP client
 │   ├── templates/Offsets.hpp locked 47,736 B canonical template (401 labels, CRLF; legacy unit-test fixture)
 │   └── ref/                  vendored Perfare/Il2CppDumper C# references (MIT) + LICENSE
-├── tests/test_repo.py        46 offline unit tests (no large inputs)
+├── tests/test_repo.py        47 offline unit tests (no large inputs)
 ├── ida/                      ida_export.json + ida_export.txt (tracked); functions.tsv (ignored)
 ├── runtime_codm_1.0.60/      CODM live capture package
 ├── runtime_ffmax_2.136.1/    FFMAX 2.136.1 live capture package

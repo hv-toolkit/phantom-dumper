@@ -181,7 +181,7 @@ python -m core.emulator install <bundle> [--launch]
 python -m core.emulator launch  <package> [--activity .MainActivity]
 python -m core.emulator dump    [--package <pkg>] [--mode auto|memory|installed] [--out <dir>]
                                 [--launch] [--wait 20] [--pipeline] [--va-base 0x0]
-python -m core.emulator selftest [--verbose]         # 29 offline checks
+python -m core.emulator selftest [--verbose]         # 31 offline checks
 ```
 
 Common flags: `--adb <path>` (override auto-detect), `--serial <serial>`
@@ -193,19 +193,25 @@ to disable, `--emu-exe <exe>` to pick the launcher, `--boot-wait <sec>`
 **Auto-start.** With no online device, `start_emulator()` scans the host for
 installed launchers — LDPlayer (`dnplayer.exe`), BlueStacks (`HD-Player.exe`),
 MuMu (`MuMuPlayer.exe` / `NemuPlayer.exe`), Nox (`Nox.exe`), MEmu
-(`MEmu.exe`), Genymotion (`genymotion.exe` / `player.exe`), Android AVD
+(`memuc.exe start -n <vm>` for each VM from `memuc listvms`, falling back to
+`MEmu.exe`), Genymotion (`genymotion.exe` / `player.exe`), Android AVD
 (`emulator.exe -avd <name>` per `*.ini` in the AVD home) and Waydroid
 (`waydroid session start`) — under `%ProgramFiles%`, `%ProgramFiles(x86)%`,
 `%LOCALAPPDATA%`, the `C:`/`D:`/`E:` roots, `ANDROID_HOME`/`ANDROID_SDK_ROOT`
 and `PATH`. The launcher is spawned detached and `adb devices` plus the
-profile's TCP endpoints are polled until the device is online.
+profile's TCP endpoints are polled until the device is online. Hand-off
+launchers (`memuc.exe`) exit immediately while the backend boots, so their
+exit is ignored and the wait runs to `--boot-wait`; other launchers get an 8 s
+grace after exiting, and fail only when no matching device (any state,
+including `offline`) has been visible for that window.
 `find_emulator(profile)` picks an exact profile match first, then a substring
 match; without a profile the first installed launcher is used.
 
 | Outcome | Error code | Behaviour |
 |---------|------------|-----------|
 | Nothing installed, or explicit `--emu-exe` missing | `emulator_not_installed` | Hint logged; attach falls through to the regular `no_device` / `device_not_found` error |
-| Launcher exited before a device appeared | `emulator_start_failed` | Hint: run the emulator manually, check VT-x/AMD-V and antivirus |
+| Launcher exited and no matching device appeared after the 8 s grace | `emulator_start_failed` | Hint: run the emulator manually, check VT-x/AMD-V and antivirus; a device visible as `offline` keeps the wait alive |
+| Hand-off launcher (`memuc.exe start -n <vm>`) exited while the VM boots | — | Exit is ignored (`handoff: True`); the wait runs to `--boot-wait` |
 | Still booting after `--boot-wait` | `emulator_timeout` | Hint: wait and Scan again, or raise `--boot-wait` |
 
 **Install** reads the bundle manifest without unpacking the whole archive
@@ -342,7 +348,7 @@ keys (`elf_path`, `md_path`, `out_dir`, `ida_export`, `xapk_path`, `adb_path`,
 | `python -m core.memdump processes\|dump\|selftest` | Live attach and replay |
 | `python -m core.emulator programs\|doctor\|start\|devices\|info\|install\|launch\|dump\|selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump |
 | `python -m core.ida_bridge status\|summary\|pull\|crosscheck [so] [md]\|manifest [so] [md] [out]` | IDA export bridge + target manifest |
-| `python -m unittest discover -s tests -v` | 46 offline unit tests |
+| `python -m unittest discover -s tests -v` | 47 offline unit tests |
 
 ## Troubleshooting
 
@@ -355,9 +361,9 @@ keys (`elf_path`, `md_path`, `out_dir`, `ida_export`, `xapk_path`, `adb_path`,
 | `Offsets.hpp` has few types | The generic builder emits every field-bearing type whose layout resolves (literal/const-only types carry no offset). Any `stride`-sourced or unresolved type is counted in the build log's skipped count — on CODM v23 and FFN v29 that count is 0 |
 | `app.py --selftest` fails on a fresh clone | `input/` is gitignored; place the MAX pair there first, or run the offline unit tests instead |
 | `no_device` / `device_not_found` even though an emulator is installed | Run `python -m core.emulator doctor` — it lists adb candidates and detected launchers; if the launcher is in a non-standard folder, set `emulator_exe` (Settings → Emulator executable) or pass `--emu-exe`. Enable ADB debugging inside the emulator |
-| `emulator_not_installed` | No supported launcher was found (LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Android AVD, Waydroid) — install one or point `emulator_exe` / `--emu-exe` at its `.exe` |
+| `emulator_not_installed` | No supported launcher was found (LDPlayer, BlueStacks, MuMu, Nox, MEmu `MEmu.exe` / `memuc.exe`, Genymotion, Android AVD, Waydroid) — install one or point `emulator_exe` / `--emu-exe` at its `.exe` |
 | `emulator_timeout` | The emulator is still booting — wait a few seconds and Scan again, or raise `--boot-wait`; first boot of an AVD can take minutes |
-| `emulator_start_failed` | The launcher exited early — run it once manually; on Windows check VT-x/AMD-V virtualization and antivirus quarantine |
+| `emulator_start_failed` | The launcher exited and no matching device (any state) appeared within the 8 s grace — run it once manually; on Windows check VT-x/AMD-V virtualization and antivirus quarantine. MEmu hand-off (`memuc.exe`) exits are ignored while the VM boots |
 | `device_unauthorized` | Accept the "Allow USB debugging" prompt inside the emulator (enable Developer options first) |
 | `no_matching_abi` | The bundle has no split matching the emulator ABI and no native bridge is active — use an x86/x86_64 split bundle or an emulator with ARM translation |
 | IDA cross-check shows `ida_zero` / `ida_uninit` | Expected for un-relocated slots / `0xFF`-filled NOBITS tail; hard mismatches are counted separately |

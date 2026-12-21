@@ -1078,7 +1078,8 @@ class EmulatorTests(unittest.TestCase):
             with open(exe_path, "wb") as fh:
                 fh.write(b"MZ")
             env = {"ANDROID_AVD_HOME": avd_home, "ANDROID_HOME": sdk, "ANDROID_SDK_ROOT": sdk}
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(emulator, "_memu_vms", return_value=[]):
                 progs = emulator.emulator_programs()
             avd = [p for p in progs if p["name"] == "Test_AVD"]
             self.assertTrue(avd, "fake AVD not detected: %r" % [p["name"] for p in progs])
@@ -1264,6 +1265,141 @@ class EmulatorTests(unittest.TestCase):
                                                          "sleep_fn": lambda dt: None})
         self.assertEqual(ctx.exception.code, "no_device")
         self.assertTrue(any("no installed emulator" in ln for ln in logs))
+
+    def test_memu_memuc_candidates_and_handoff_wait(self):
+        # memuc listvms parsing (injected runner — no real memuc.exe)
+        vms = emulator._memu_vms("memuc.exe",
+                                 run_fn=lambda cmd: "0,Test_VM,0,0,0\n1,Second_VM,1,0,99\n")
+        self.assertEqual(vms, ["Test_VM", "Second_VM"])
+        self.assertEqual(emulator._memu_vms("memuc.exe", run_fn=lambda cmd: "garbage\n"), [])
+        fake_run = types.SimpleNamespace(stdout="0,MEmu,0,0,0\n", returncode=0)
+        with mock.patch.object(emulator.subprocess, "run", return_value=fake_run) as run_m:
+            self.assertEqual(emulator._memu_vms("memuc.exe"), ["MEmu"])
+            self.assertEqual(run_m.call_args[0][0], ["memuc.exe", "listvms"])
+        with mock.patch.object(emulator.subprocess, "run", side_effect=OSError("nope")):
+            self.assertEqual(emulator._memu_vms("memuc.exe"), [])
+
+        # emulator_programs prefers memuc.exe start -n <vm> (handoff) over MEmu.exe
+        with tempfile.TemporaryDirectory() as tmp:
+            memu_dir = os.path.join(tmp, "Program Files", "Microvirt", "MEmu")
+            os.makedirs(memu_dir)
+            memuc = os.path.join(memu_dir, "memuc.exe")
+            memu_exe = os.path.join(memu_dir, "MEmu.exe")
+            for p in (memuc, memu_exe):
+                with open(p, "wb") as fh:
+                    fh.write(b"MZ")
+            env = {"ProgramFiles": os.path.join(tmp, "Program Files"),
+                   "ProgramFiles(x86)": os.path.join(tmp, "Program Files (x86)"),
+                   "LOCALAPPDATA": os.path.join(tmp, "LocalAppData"),
+                   "ANDROID_AVD_HOME": os.path.join(tmp, "no_avd"),
+                   "ANDROID_HOME": os.path.join(tmp, "no_sdk"),
+                   "ANDROID_SDK_ROOT": os.path.join(tmp, "no_sdk")}
+
+            def only_fake(memuc_path, run_fn=None):
+                return ["Test_VM", "Second_VM"] if os.path.normcase(memuc_path) == os.path.normcase(memuc) else []
+
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(emulator, "_memu_vms", side_effect=only_fake):
+                progs = emulator.emulator_programs()
+            memu = [p for p in progs if p["profile"] == "MEmu" and
+                    os.path.normcase(p["path"]) == os.path.normcase(memuc)]
+            self.assertEqual(len(memu), 2)
+            self.assertEqual(memu[0]["args"], ["start", "-n", "Test_VM"])
+            self.assertEqual(memu[1]["args"], ["start", "-n", "Second_VM"])
+            self.assertTrue(all(p.get("handoff") for p in memu))
+            self.assertEqual(memu[0]["name"], "MEmu Play (Test_VM)")
+
+            # no VM list -> fall back to the GUI launcher (no handoff flag)
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(emulator, "_memu_vms", return_value=[]):
+                progs2 = emulator.emulator_programs()
+            memu2 = [p for p in progs2 if p["profile"] == "MEmu" and
+                     os.path.normcase(p["path"]) == os.path.normcase(memu_exe)]
+            self.assertEqual(len(memu2), 1)
+            self.assertNotIn("handoff", memu2[0])
+
+        # handoff launcher: exits 0 immediately, VM boots (offline -> online) past EXIT_GRACE
+        fake = emulator._FakeAdb(mem=None)
+        handoff_cands = [{"profile": "MEmu", "name": "MEmu Play", "path": r"C:\e\memuc.exe",
+                          "args": ["start", "-n", "MEmu"], "handoff": True}]
+
+        class HandoffProc:
+            pid = 5151
+
+            def poll(self):
+                return 0
+
+        clock = {"t": 0.0}
+
+        def tick(dt):
+            clock["t"] += dt
+
+        steps = {"n": 0}
+
+        def lister(cli):
+            steps["n"] += 1
+            if steps["n"] <= 4:
+                return []
+            if steps["n"] == 5:
+                return [{"serial": "127.0.0.1:21503", "state": "offline", "profile": "MEmu"}]
+            return [{"serial": "127.0.0.1:21503", "state": "device", "profile": "MEmu"}]
+
+        res = emulator.start_emulator(profile="MEmu", adb=fake, candidates=handoff_cands,
+                                      spawn=lambda cmd, cwd=None: HandoffProc(), list_fn=lister,
+                                      sleep_fn=tick, clock_fn=lambda: clock["t"],
+                                      wait_timeout=30, poll=2, log=lambda *a: None)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["serial"], "127.0.0.1:21503")
+        self.assertEqual(clock["t"], 10.0)
+        self.assertGreater(clock["t"], emulator.EXIT_GRACE)
+
+        # non-handoff launcher exits with no device -> start_failed only after the grace
+        clock2 = {"t": 0.0}
+
+        def tick2(dt):
+            clock2["t"] += dt
+
+        class DeadProc:
+            pid = 7
+
+            def poll(self):
+                return 1
+
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.start_emulator(profile="LDPlayer", adb=fake,
+                                    candidates=[{"profile": "LDPlayer", "name": "LDPlayer 9",
+                                                 "path": r"C:\e\dnplayer.exe", "args": []}],
+                                    spawn=lambda cmd, cwd=None: DeadProc(),
+                                    list_fn=lambda c: [], sleep_fn=tick2,
+                                    clock_fn=lambda: clock2["t"], wait_timeout=30, poll=2,
+                                    log=lambda *a: None)
+        self.assertEqual(ctx.exception.code, "emulator_start_failed")
+        self.assertGreaterEqual(clock2["t"], emulator.EXIT_GRACE)
+        self.assertLess(clock2["t"], 30.0)
+
+        # non-handoff launcher exits but its device is visible (offline) -> keeps waiting
+        clock3 = {"t": 0.0}
+
+        def tick3(dt):
+            clock3["t"] += dt
+
+        seq = {"n": 0}
+
+        def lister3(cli):
+            seq["n"] += 1
+            if seq["n"] <= 6:
+                return [{"serial": "127.0.0.1:5555", "state": "offline", "profile": "LDPlayer"}]
+            return [{"serial": "127.0.0.1:5555", "state": "device", "profile": "LDPlayer"}]
+
+        res3 = emulator.start_emulator(profile="LDPlayer", adb=fake,
+                                       candidates=[{"profile": "LDPlayer", "name": "LDPlayer 9",
+                                                    "path": r"C:\e\dnplayer.exe", "args": []}],
+                                       spawn=lambda cmd, cwd=None: DeadProc(), list_fn=lister3,
+                                       sleep_fn=tick3, clock_fn=lambda: clock3["t"],
+                                       wait_timeout=30, poll=2, log=lambda *a: None)
+        self.assertTrue(res3["ok"])
+        self.assertEqual(res3["serial"], "127.0.0.1:5555")
+        self.assertGreater(clock3["t"], emulator.EXIT_GRACE)
 
     # ---------------------------------------------------------------- memdump ELF32
     def test_memdump_reads_elf32_header_and_soname(self):

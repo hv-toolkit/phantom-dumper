@@ -32,7 +32,8 @@ import time
 import zipfile
 
 from . import memdump, xapk
-from .adb import Adb, AdbError, adb_candidates, parse_devices, parse_install_output
+from .adb import (CREATE_NO_WINDOW, Adb, AdbError, adb_candidates, parse_devices,
+                  parse_install_output)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUT = os.path.join(ROOT, "outputs_emu")
@@ -210,15 +211,39 @@ def _avd_names() -> list[str]:
     return names
 
 
+def _memu_vms(memuc: str, run_fn=None) -> list[str]:
+    """VM names from `memuc.exe listvms` (lines: index,name,pid,running,pid)."""
+    try:
+        if run_fn is not None:
+            text = run_fn([memuc, "listvms"]) or ""
+        else:
+            kw = {"capture_output": True, "text": True, "timeout": 6}
+            if os.name == "nt":
+                kw["creationflags"] = CREATE_NO_WINDOW
+            text = subprocess.run([memuc, "listvms"], **kw).stdout or ""
+    except (OSError, subprocess.SubprocessError):
+        return []
+    names: list[str] = []
+    for line in text.splitlines():
+        parts = [p.strip() for p in line.strip().split(",")]
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1] and parts[1] not in names:
+            names.append(parts[1])
+    return names
+
+
 def emulator_programs() -> list[dict]:
     """Installed host emulator launchers: [{profile, name, path, args}].
     Windows install locations come from %ProgramFiles% / %ProgramFiles(x86)% /
     %LOCALAPPDATA% and the C:/D:/E: roots; AVDs are enumerated from *.ini files
-    under the Android AVD home; Waydroid is picked up from PATH."""
+    under the Android AVD home; Waydroid is picked up from PATH. MEmu VMs are
+    started through the vendor CLI `memuc.exe start -n <vm>` (the GUI launcher
+    MEmu.exe can exit with 0xC0000409 after handing off to MEmuSVC); those
+    candidates carry `handoff: True` so the boot wait ignores the launcher's
+    early exit."""
     out: list[dict] = []
     seen: set[tuple] = set()
 
-    def add(profile: str, name: str, path: str, args=()):
+    def add(profile: str, name: str, path: str, args=(), handoff: bool = False):
         if not path:
             return
         p = os.path.normpath(path)
@@ -228,7 +253,20 @@ def emulator_programs() -> list[dict]:
         if key in seen:
             return
         seen.add(key)
-        out.append({"profile": profile, "name": name, "path": p, "args": list(args)})
+        row = {"profile": profile, "name": name, "path": p, "args": list(args)}
+        if handoff:
+            row["handoff"] = True
+        out.append(row)
+
+    def add_memu(directory: str):
+        memuc = os.path.join(directory, "memuc.exe")
+        vms = _memu_vms(memuc) if os.path.isfile(memuc) else []
+        if vms:
+            for vm in vms:
+                label = "MEmu Play (%s)" % vm if len(vms) > 1 else "MEmu Play"
+                add("MEmu", label, memuc, ("start", "-n", vm), handoff=True)
+            return
+        add("MEmu", "MEmu Play", os.path.join(directory, "MEmu.exe"))
 
     env = os.environ
     user_home = env.get("USERPROFILE") or os.path.expanduser("~")
@@ -245,7 +283,7 @@ def emulator_programs() -> list[dict]:
             add("MuMu", "MuMu Player 12", os.path.join(base, "Netease", "MuMu Player 12", "shell", "MuMuPlayer.exe"))
             add("MuMu", "MuMu Player 6", os.path.join(base, "Netease", "MuMuPlayer", "NemuPlayer.exe"))
             add("Nox", "NoxPlayer", os.path.join(base, "Nox", "bin", "Nox.exe"))
-            add("MEmu", "MEmu Play", os.path.join(base, "Microvirt", "MEmu", "MEmu.exe"))
+            add_memu(os.path.join(base, "Microvirt", "MEmu"))
             add("Genymotion", "Genymotion", os.path.join(base, "Genymobile", "Genymotion", "genymotion.exe"))
             add("Genymotion", "Genymotion Player", os.path.join(base, "Genymobile", "Genymotion", "player.exe"))
         add("Genymotion", "Genymotion", os.path.join(local, "Genymobile", "Genymotion", "genymotion.exe"))
@@ -263,9 +301,9 @@ def emulator_programs() -> list[dict]:
             add("Nox", "NoxPlayer", os.path.join(root, "Program Files", "Nox", "bin", "Nox.exe"))
             add("Nox", "NoxPlayer", os.path.join(root, "Program Files (x86)", "Nox", "bin", "Nox.exe"))
             add("Nox", "NoxPlayer", os.path.join(root, "Nox", "bin", "Nox.exe"))
-            add("MEmu", "MEmu Play", os.path.join(root, "Program Files", "Microvirt", "MEmu", "MEmu.exe"))
-            add("MEmu", "MEmu Play", os.path.join(root, "Program Files (x86)", "Microvirt", "MEmu", "MEmu.exe"))
-            add("MEmu", "MEmu Play", os.path.join(root, "Microvirt", "MEmu", "MEmu.exe"))
+            add_memu(os.path.join(root, "Program Files", "Microvirt", "MEmu"))
+            add_memu(os.path.join(root, "Program Files (x86)", "Microvirt", "MEmu"))
+            add_memu(os.path.join(root, "Microvirt", "MEmu"))
     sdk_emus = []
     for var in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
         root = env.get(var, "").strip()
@@ -343,6 +381,21 @@ def _pick_device(devs: list[dict], serial: str | None = None,
     return online[0] if online else None
 
 
+EXIT_GRACE = 8.0
+
+
+def _matches_device(d: dict, serial: str | None = None, profile: str | None = None) -> bool:
+    """True when a device row (any state, incl. offline/unauthorized) belongs
+    to the requested serial or profile."""
+    if serial:
+        return d.get("serial") == serial
+    if profile:
+        want = profile.strip().lower()
+        p = (d.get("profile") or "").lower()
+        return bool(p) and (p == want or want in p or p in want)
+    return True
+
+
 def _poll_devices(cli, profile: str | None = None, tcp_check=None,
                   tcp_timeout: float = 0.2) -> list[dict]:
     """One boot-wait poll: `adb devices` first, then TCP-probe + connect the
@@ -376,31 +429,48 @@ def _poll_devices(cli, profile: str | None = None, tcp_check=None,
 def wait_for_device(cli, serial: str | None = None, profile: str | None = None,
                     timeout: float = 90.0, poll: float = 2.0, proc=None, log=None,
                     list_fn=None, tcp_check=None, sleep_fn=time.sleep,
-                    clock_fn=time.time) -> dict:
-    """Poll until an online device (matching serial/profile) appears, the
-    launched process exits early, or `timeout` elapses."""
+                    clock_fn=time.time, exit_grace: float | None = EXIT_GRACE) -> dict:
+    """Poll until an online device (matching serial/profile) appears, or
+    `timeout` elapses. A launcher that exits early is not an instant failure:
+    some launchers hand off to a backend and exit (`memuc.exe start -n <vm>`
+    exits 0 while MEmuHeadless boots; MEmu.exe exits 0xC0000409 after handing
+    off to MEmuSVC). With `exit_grace=None` (hand-off launchers) the wait runs
+    to `timeout`; otherwise it fails with `emulator_start_failed` once the
+    launcher has exited and no matching device (any state) has been visible for
+    `exit_grace` seconds."""
     say = log or (lambda *a: None)
     lister = list_fn or (lambda c: _poll_devices(c, profile=profile, tcp_check=tcp_check))
     t0 = clock_fn()
     deadline = t0 + max(0.0, float(timeout))
+    exit_rc = None
+    exit_at = None
     while True:
         devs = lister(cli)
         dev = _pick_device(devs, serial=serial, profile=profile)
         if dev is not None:
             return dev
-        if proc is not None:
+        now = clock_fn()
+        if proc is not None and exit_rc is None:
             rc = proc.poll()
             if rc is not None:
+                exit_rc = rc
+                exit_at = now
+                if exit_grace is None:
+                    say("[*] launcher exited (code %s) — waiting for the emulator to boot ..." % rc)
+                else:
+                    say("[!] launcher exited (code %s) — waiting up to %.0fs for a device ..." % (rc, exit_grace))
+        if exit_rc is not None and exit_grace is not None:
+            visible = any(_matches_device(d, serial=serial, profile=profile) for d in devs)
+            if not visible and (now - exit_at) >= exit_grace:
                 raise EmulatorError(
-                    "emulator exited with code %s before a device came online" % rc,
+                    "emulator exited with code %s before a device came online" % exit_rc,
                     code="emulator_start_failed",
                     hint="Run the emulator once manually to confirm it boots; on Windows "
                          "check that virtualization (VT-x / AMD-V) is enabled and the "
                          "emulator is not blocked by antivirus.")
-        now = clock_fn()
         if now >= deadline:
             raise EmulatorError(
-                "emulator did not appear in adb within %.0fs" % timeout,
+                "emulator did not come online in adb within %.0fs" % timeout,
                 code="emulator_timeout",
                 hint="The emulator may still be booting — wait a few seconds and Scan "
                      "again, or raise the wait time (--wait).")
@@ -425,9 +495,10 @@ def start_emulator(profile: str | None = None, exe: str | None = None, args=None
             raise EmulatorError(
                 "emulator executable not found: %s" % p,
                 code="emulator_not_installed",
-                hint="Point the Emulator executable setting (or --exe) at the emulator "
+                hint="Point the Emulator executable setting (or --emu-exe) at the emulator "
                      "launcher: dnplayer.exe (LDPlayer), HD-Player.exe (BlueStacks), "
-                     "MuMuPlayer.exe, Nox.exe, MEmu.exe, genymotion.exe or emulator.exe.")
+                     "MuMuPlayer.exe, Nox.exe, MEmu.exe / memuc.exe (MEmu), "
+                     "genymotion.exe or emulator.exe.")
         cand = {"profile": profile or "Custom", "name": os.path.basename(p),
                 "path": p, "args": list(args or [])}
     else:
@@ -439,7 +510,7 @@ def start_emulator(profile: str | None = None, exe: str | None = None, args=None
                 "no installed emulator found%s (detected: %s)" % (where, detected),
                 code="emulator_not_installed",
                 hint="Install LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion or an "
-                     "Android AVD, or set the Emulator executable (Settings / --exe) "
+                     "Android AVD, or set the Emulator executable (Settings / --emu-exe) "
                      "to the launcher path.")
         cand = dict(cand)
         if args:
@@ -461,9 +532,10 @@ def start_emulator(profile: str | None = None, exe: str | None = None, args=None
                                               getattr(proc, "pid", "?")))
     t0 = clock_fn()
     want_profile = None if cand.get("profile") in (None, "", "Custom") else cand["profile"]
+    grace = None if cand.get("handoff") else EXIT_GRACE
     dev = wait_for_device(cli, profile=want_profile, timeout=wait_timeout, poll=poll,
                           proc=proc, log=say, list_fn=list_fn, tcp_check=tcp_check,
-                          sleep_fn=sleep_fn, clock_fn=clock_fn)
+                          sleep_fn=sleep_fn, clock_fn=clock_fn, exit_grace=grace)
     elapsed = round(clock_fn() - t0, 2)
     say("[+] %s online: %s (%.1fs)" % (cand.get("profile"), dev["serial"], elapsed))
     return {"ok": True, "profile": cand.get("profile"), "name": cand.get("name"),
@@ -2392,6 +2464,44 @@ def _selftest(verbose: bool = False) -> int:
         check(e_nd is not None and e_nd.code == "no_device"
               and any("no installed emulator" in ln for ln in logs),
               "attach(auto_start, none installed): hint logged -> no_device")
+
+        # ---- MEmu memuc hand-off: listvms parse + launcher exit while VM boots
+        vms = _memu_vms("memuc.exe",
+                        run_fn=lambda cmd: "0,Test_VM,0,0,0\n1,Second_VM,0,0,0\n")
+        check(vms == ["Test_VM", "Second_VM"],
+              "memuc listvms -> %s" % ", ".join(vms))
+
+        class _HandoffProc:
+            pid = 5151
+
+            def poll(self):
+                return 0
+
+        memu_progs = [{"profile": "MEmu", "name": "MEmu Play", "path": r"C:\emu\memuc.exe",
+                       "args": ["start", "-n", "MEmu"], "handoff": True}]
+        clock4 = {"t": 0.0}
+
+        def tick4(dt):
+            clock4["t"] += dt
+
+        steps = {"n": 0}
+
+        def list_boot(cli):
+            steps["n"] += 1
+            if steps["n"] <= 4:
+                return []
+            if steps["n"] == 5:
+                return [{"serial": "127.0.0.1:21503", "state": "offline", "profile": "MEmu"}]
+            return [{"serial": "127.0.0.1:21503", "state": "device", "profile": "MEmu"}]
+
+        res_m = start_emulator(profile="MEmu", adb=fake, candidates=memu_progs,
+                               spawn=lambda cmd, cwd=None: _HandoffProc(), list_fn=list_boot,
+                               sleep_fn=tick4, clock_fn=lambda: clock4["t"], wait_timeout=30,
+                               poll=2)
+        check(res_m["ok"] and res_m["serial"] == "127.0.0.1:21503"
+              and clock4["t"] > EXIT_GRACE,
+              "memuc hand-off: launcher exited, waited %.0fs past grace -> %s" % (
+                  clock4["t"], res_m["serial"]))
     except Exception as exc:  # a crash in the selftest itself is a failure
         check(False, "selftest crashed: %s: %s" % (type(exc).__name__, exc))
     finally:

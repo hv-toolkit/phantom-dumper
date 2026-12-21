@@ -11,9 +11,9 @@ repository.
 | Gate | Command | Scope | Result |
 |------|---------|-------|--------|
 | GUI selftest | `python app.py --selftest` | 51 checks across the 11 tabs, workers, synthetic XAPK import, Emulator tab error paths, settings restore | **PASS — 51/51** |
-| Offline unit tests | `python -m unittest discover -s tests -v` | 46 tests, only git-tracked files + synthetic bundles | **OK (46/46)** |
-| Emulator selftest | `python -m core.emulator selftest` | 29 checks on in-memory fakes: endpoints, discovery, attach, root, install, launch, runtime dump, host launcher find/start/errors, attach auto-start | **29/29 passed** |
-| Emulator host probe (live) | `python -m core.emulator programs` / `doctor` | Real host scan (no fakes): launchers, adb candidates, devices | 2 launchers (MEmu, Android AVD `jiagu_x86`), 3 adb candidates (adb 1.0.41), 0 devices online |
+| Offline unit tests | `python -m unittest discover -s tests -v` | 47 tests, only git-tracked files + synthetic bundles | **OK (47/47)** |
+| Emulator selftest | `python -m core.emulator selftest` | 31 checks on in-memory fakes: endpoints, discovery, attach, root, install, launch, runtime dump, host launcher find/start/errors, attach auto-start, `memuc listvms` parse, MEmu hand-off wait | **31/31 passed** |
+| Emulator host probe (live) | `python -m core.emulator programs` / `doctor` | Real host scan (no fakes): launchers, adb candidates, devices | 2 launchers (MEmu `memuc.exe start -n MEmu`, Android AVD `jiagu_x86`), 3 adb candidates (adb 1.0.41), MEmu VM online at `127.0.0.1:21503` (Android 9 SDK 28, x86_64 + ARM native bridge, density 300) |
 | Offset verifier | `python tools/verify_offsets.py` | Structural + locked size/counts/SHA-256 check of the generic `Offsets.hpp` | `bytes=30422272 lines=346433 CRLF=346433 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | Output verifier | `python tools/verify_output.py` | Structural checks over `outputs_v8a/dump.cs` | clean |
 | JSON verifier | `python tools/verify_json.py` | Schema + cross-file consistency of `script.json` / `stringliteral.json` | clean |
@@ -25,6 +25,15 @@ Dependency bootstrap (`core/deps.py`) was verified on 2026-12-21 in a clean
 `venv` without system site packages: `deps.bootstrap()` pip-installed
 `capstone==5.0.7` and `cryptography>=42` and imported both on the first call;
 the two `DepsTests` unit tests cover the install command and pip-failure path.
+
+Live MEmu attach (2026-12-21): `MEmu.exe` exited `0xC0000409`
+(STATUS_STACK_BUFFER_OVERRUN) after handing the VM to `MEmuSVC`, tearing it
+down; `memuc.exe start -n MEmu` → `SUCCESS: start vm finished.` with
+`memuc listvms` reporting `0,MEmu,2951250,1,22160`. `python -m core.emulator
+devices` → `127.0.0.1:21503 · MEmu · device · SM_S938B`; `info` → Profile
+MEmu, Android 9 (SDK 28), ABI `x86_64`, ABI list
+`x86_64,arm64-v8a,x86,armeabi-v7a,armeabi`, Native bridge yes, Density 300,
+Fingerprint `samsung/samsung/SM-S938B:9/dev03041042:user/release-keys`.
 
 `tools/verify_map.py`, `audit_final.py` and `smoke_il2cpp.py` from earlier
 development rounds were removed: they depended on throwaway pickles that are no
@@ -59,14 +68,14 @@ removed afterwards.
 | XAPK import (synthetic) | 3 | Split bundle `com.dts.freefiremax` 2.135.1 (build 2135101) imports; log names `config.arm64_v8a.apk :: lib/arm64-v8a/libil2cpp.so` and `base.apk :: …/global-metadata.dat`; both ABIs extracted (`arm64-v8a` + `armeabi-v7a`) |
 | ABI selector | 1 | `v7a 32-bit` swaps to `armeabi-v7a/libil2cpp.so`, `v8a 64-bit` swaps to `arm64-v8a/libil2cpp.so`, `Auto` keeps the path |
 | Broken archive | 1 | `broken.xapk` fails cleanly with `XAPK import failed` in status and console |
-| Emulator tab | 6 | Widgets (`btn_emu_start`, `v_emu_exe`, mode `auto`) present; `emulator._selftest` 29/29; missing adb → `adb_missing` + `hint:` no traceback; install without bundle → clean error + hint; missing `emulator_exe` on Start → `emulator_not_installed` + hint, no traceback; `_ui_emu({"start": …})` renders `Started LDPlayer — 127.0.0.1:5555 online` |
+| Emulator tab | 6 | Widgets (`btn_emu_start`, `v_emu_exe`, mode `auto`) present; `emulator._selftest` 31/31; missing adb → `adb_missing` + `hint:` no traceback; install without bundle → clean error + hint; missing `emulator_exe` on Start → `emulator_not_installed` + hint, no traceback; `_ui_emu({"start": …})` renders `Started LDPlayer — 127.0.0.1:5555 online` |
 
 > **Requires the untracked input pair.** `input/libil2cpp.so` +
 > `input/global-metadata.dat` (Free Fire MAX 2.135.1 arm64-v8a) must be present,
 > because the selftest drives real workers against them. On a fresh clone, run
 > the offline unit tests instead.
 
-## Offline unit tests — 46 tests
+## Offline unit tests — 47 tests
 
 `tests/test_repo.py` uses only committed files and synthetic data, so CI runs
 it on a fresh checkout.
@@ -98,7 +107,7 @@ it on a fresh checkout.
 | | `test_compact_profile_parses` | Synthetic v23 compact (`0x50` / `0x2A`, 10 B field/param, dual image ranges `(0,1)` + `(0,1)`) parses with `v23_profile=compact`, `validate()` clean |
 | `DepsTests` | `test_ensure_auto_installs_missing_module` | Missing module triggers `python -m pip install <spec>` once, then imports the module and returns it |
 | | `test_ensure_surfaces_pip_failure` | Non-zero pip exit raises `RuntimeError` naming the failed `pip install <spec>` instead of silently continuing |
-| `EmulatorTests` (21) | `test_emulator_selftest_passes` | `core.emulator._selftest()` returns 0 (29 checks) |
+| `EmulatorTests` (22) | `test_emulator_selftest_passes` | `core.emulator._selftest()` returns 0 (31 checks) |
 | | `test_endpoint_table_is_deduped_and_ordered` | 32 unique endpoints, LDPlayer `127.0.0.1:5555` first, profiles cover all 8 emulators |
 | | `test_parse_devices_describe_and_format` | `adb devices -l` parsing, profile inference from serial/model, `format_device` label + state hint |
 | | `test_discover_probes_tcp_and_connects` | TCP pre-check gates `adb connect`; dead ports are never connected; connected rows are re-listed |
@@ -118,6 +127,7 @@ it on a fresh checkout.
 | | `test_emulator_programs_detects_sdk_avd_and_find_picks` | Fake SDK AVD home → `emulator.exe -avd Test_AVD`; `find_emulator` exact → substring → first, missing → `None` |
 | | `test_start_emulator_spawns_and_waits` | Detached spawn, polling until online, AVD args, explicit exe + extra args, reported seconds/pid/serial |
 | | `test_start_emulator_errors_and_attach_auto_start` | `emulator_not_installed` (+hint, profile + installed list), missing explicit exe, `emulator_start_failed`, `emulator_timeout`, `ensure_device(auto_start=False)` → `None`, `attach(auto_start=True)` boots + attaches, no-launcher fallback logs hint and raises `no_device` |
+| | `test_memu_memuc_candidates_and_handoff_wait` | `memuc listvms` parse (injected runner + `subprocess.run` mock + `OSError` → `[]`); `emulator_programs` emits `memuc.exe start -n <vm>` with `handoff: True` per VM and falls back to `MEmu.exe` without `handoff`; hand-off launcher exits 0 and the wait runs 10 s past `EXIT_GRACE` to an online VM; non-handoff early exit fails `emulator_start_failed` only after the grace; a visible `offline` device keeps the wait alive |
 | | `test_memdump_reads_elf32_header_and_soname` | ELF32-LE header class/ptr size/machine + `DT_SONAME` extraction |
 
 ## Locked hashes
@@ -254,7 +264,7 @@ steps below.
 2. Place the Free Fire MAX 2.135.1 pair at `input/libil2cpp.so` and
    `input/global-metadata.dat` (hashes above). For the FFN sets, place the
    decoded pair under `input_ff/` as listed in the target-input table.
-3. `python -m unittest discover -s tests -v` → 46 tests OK; `python -m core.emulator selftest` → 29/29 passed (both run offline on fakes).
+3. `python -m unittest discover -s tests -v` → 47 tests OK; `python -m core.emulator selftest` → 31/31 passed (both run offline on fakes).
 4. `python tools/gen_static.py` → regenerates the static set in `outputs_v8a/`
    (full generic `Offsets.hpp` for the MAX pair, label `Free Fire MAX 2.135.1
    (v8a / 64-bit)`); `python tools/build_offsets.py` → rebuilds the same generic

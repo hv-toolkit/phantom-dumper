@@ -93,11 +93,11 @@ flowchart TD
     ON -- yes --> ATT["EmulatorSession.attach"]
     ON -- no --> ED{"ensure_device<br/>auto_start?"}
     ED -- no --> ERR["structured error<br/>no_device / device_not_found / device_offline"]
-    ED -- yes --> PROG["emulator_programs / find_emulator<br/>LDPlayer · BlueStacks · MuMu · Nox · MEmu ·<br/>Genymotion · Android AVD · Waydroid · explicit exe"]
+    ED -- yes --> PROG["emulator_programs / find_emulator<br/>LDPlayer · BlueStacks · MuMu · Nox · MEmu (memuc.exe start -n vm) ·<br/>Genymotion · Android AVD · Waydroid · explicit exe"]
     PROG -- none / exe missing --> NI["emulator_not_installed<br/>hint logged → regular no_device"]
     PROG --> SP["_spawn detached launcher"]
-    SP --> WAIT["wait_for_device: poll adb devices +<br/>profile TCP probes until --boot-wait"]
-    WAIT -- early exit --> SF["emulator_start_failed"]
+    SP --> WAIT["wait_for_device: poll adb devices +<br/>profile TCP probes until --boot-wait<br/>(hand-off launchers ignore exit; 8 s grace otherwise)"]
+    WAIT -- exit + no device after grace --> SF["emulator_start_failed"]
     WAIT -- timeout --> TO["emulator_timeout"]
     WAIT -- online --> ATT
     ATT --> INS["install_bundle<br/>manifest → base + ABI/density splits →<br/>adb install-multiple [-r -d] (-t retry)"]
