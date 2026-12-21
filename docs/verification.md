@@ -1,17 +1,17 @@
 # Verification
 
 Everything in this file was run locally on 2026-12-20 and re-run on 2026-12-21
-after the standalone-pipeline changes (Windows, Python 3.11.9, capstone 5.0.7)
-and is enforced by committed tests and CI where the required inputs are present
-in the repository.
+after the standalone-pipeline and struct-relative value-type offset changes
+(Windows, Python 3.11.9, capstone 5.0.7) and is enforced by committed tests and
+CI where the required inputs are present in the repository.
 
 ## Gates at a glance
 
 | Gate | Command | Scope | Result |
 |------|---------|-------|--------|
 | GUI selftest | `python app.py --selftest` | 44 checks across the 10 tabs, workers, synthetic XAPK import, settings restore | **PASS — 44/44** |
-| Offline unit tests | `python -m unittest discover -s tests -v` | 23 tests, only git-tracked files + synthetic bundles | **OK (23/23)** |
-| Offset verifier | `python tools/verify_offsets.py` | Structural + locked size/counts/SHA-256 check of the generic `Offsets.hpp` | `bytes=30428930 lines=346428 CRLF=346428 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
+| Offline unit tests | `python -m unittest discover -s tests -v` | 24 tests, only git-tracked files + synthetic bundles | **OK (24/24)** |
+| Offset verifier | `python tools/verify_offsets.py` | Structural + locked size/counts/SHA-256 check of the generic `Offsets.hpp` | `bytes=30422272 lines=346433 CRLF=346433 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | Output verifier | `python tools/verify_output.py` | Structural checks over `outputs_v8a/dump.cs` | clean |
 | JSON verifier | `python tools/verify_json.py` | Schema + cross-file consistency of `script.json` / `stringliteral.json` | clean |
 | JSON verifier (CODM v23) | `python tools/verify_json.py outputs_codm input_codm/arm64-v8a/libunity.so` | Schema + cross-file consistency of the generic v23 output | clean (`485,895` addresses match, va base `0x0`, bad va `0`, 66,721 literals, 0 bad entries) |
@@ -51,7 +51,7 @@ removed afterwards.
 | Entities | 2 | Search returns rows; selecting the first row fills the layout pane with `COW.MatchGame` + `m_Match` |
 | VM Finder | 1 | `CR @ 0xA2BAD60`, `MR @ 0xA4397F0`, `341437 live` |
 | IDA bridge | 1 | Status output contains `[*] IDA export path:` (absent export is a clean state) |
-| Offset Dumper | 2 | Writes 30,428,930 B with SHA-256 `35c12d0b…12eb43`; header says Phantom Dumper, `InitBase = 0xAAD4360`, 40,714 type blocks / 264,978 field constants + 12 BASE constants |
+| Offset Dumper | 2 | Writes 30,422,272 B with SHA-256 `4b27d143…b656e3cd`; header says Phantom Dumper, `// Conventions:` block present, `InitBase = 0xAAD4360`, 40,714 type blocks / 264,978 field constants + 12 BASE constants |
 | Auto Dump steps 1–2 | 4 | `.so` copy name `libil2cpp_(0xA80AC000).so` and exact size; metadata copy `global-metadata_v31_(0xA80AC000).dat` and exact size; Metadata card flips to `✓ Dumped` |
 | XAPK import (synthetic) | 3 | Split bundle `com.dts.freefiremax` 2.135.1 (build 2135101) imports; log names `config.arm64_v8a.apk :: lib/arm64-v8a/libil2cpp.so` and `base.apk :: …/global-metadata.dat`; both ABIs extracted (`arm64-v8a` + `armeabi-v7a`) |
 | ABI selector | 1 | `v7a 32-bit` swaps to `armeabi-v7a/libil2cpp.so`, `v8a 64-bit` swaps to `arm64-v8a/libil2cpp.so`, `Auto` keeps the path |
@@ -62,7 +62,7 @@ removed afterwards.
 > because the selftest drives real workers against them. On a fresh clone, run
 > the offline unit tests instead.
 
-## Offline unit tests — 23 tests
+## Offline unit tests — 24 tests
 
 `tests/test_repo.py` uses only committed files and synthetic data, so CI runs
 it on a fresh checkout.
@@ -85,7 +85,8 @@ it on a fresh checkout.
 | `OffsetsGenericTests` | `test_ident_and_comment_helpers` | Identifier sanitizer (spaces/`-` → `_`, leading digit, C++ keywords, empty → `x`) and comment normalizer (`None` → `?`) |
 | | `test_is_reference_target_gate` | Strict gate: CR `0xA2BAD60`, MR `0xA4397F0`, ptr 8, 45,107 type defs; each mismatch rejected |
 | | `test_field_offsets_precedence_by_version` | v29 layout-first; v23 raw `fieldOffsets` first (all-zero raw kept); stride fallback when raw and layout are absent |
-| | `test_generic_build_from_resolved_layout` | Generic header lines/source (`libunity.so + global-metadata v23`), BASE constants, `TypeCount`, field constants with `(instance)`/`(static)` comments, unresolved type skipped, CRLF, SHA-256 of bytes |
+| | `test_generic_build_from_resolved_layout` | Generic header lines/source (`libunity.so + global-metadata v23`), `// Conventions:` block, BASE constants, `TypeCount`, field constants with `(instance)`/`(static)` comments, unresolved type skipped, CRLF, SHA-256 of bytes |
+| | `test_generic_build_value_type_offsets_struct_relative` | Struct/enum instance fields emitted struct-relative (`Vec3_m_X = 0x0`, `m_Y = 0x4`), static fields stay static-block-relative (`s_Zero = 0x8`), enum `_value = 0x0`, class field keeps the object header (`m_A = 0x10`), conventions block present |
 | | `test_build_for_reference_target_uses_generic_build` | `build_for()` calls `generic_build()` even when `is_reference_target` is true, passes `REFERENCE_LABEL` by default, honors an explicit label, never takes the legacy template branch |
 | | `test_build_targets_manifest` | Manifest targets from resolved methods + probe dedupe (CR, MR, InitBase, +8, +16, slot) |
 | `MetadataV23Tests` | `test_stock_profile_parses` | Synthetic v23 stock (`0x68` typedef / `0x38` method, `0x10` field/param) parses with `v23_profile=stock`, single image range, `validate()` no warnings |
@@ -114,7 +115,7 @@ it on a fresh checkout.
 | `global-metadata_v31_(0xA80AC000).dat` | 46,240,156 | `c7aa3a2fb8fe866e9ca04a473cf2fb08ffeb06f9fb0e40d9be03c2fc492c9fb0` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
 | `libil2cpp_(0xA80AC000).so` | 182,689,016 | `aa4e4fee087416c7ced444c169892bb90a8ecfa35db661b36af8f1d20c245c2f` |
-| `Offsets.hpp` | 30,428,930 | `35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43` |
+| `Offsets.hpp` | 30,422,272 | `4b27d143aded6612820d530a2c9f6d73a952267bcdf7264d19da6c57b656e3cd` |
 | `script.json` | 88,054,769 | `7b27bd02a0fd36ff389297d2ef44aef57b9be6cd50c756afac48863cda7e19a5` |
 | `stringliteral.json` | 5,524,991 | `a82c58acf4b4d71c87a3f03f4d6fdd338f91461ec0e6e387232c11249c116184` |
 
@@ -126,7 +127,7 @@ it on a fresh checkout.
 | `global-metadata_v29_(0x0).dat` | 45,771,520 | `53a6fd99dc53ce57bc6a793bc3c8f7cffd587f44747405686ac30093ac58379f` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
 | `libil2cpp_(0x0).so` | 181,345,528 | `e7829e3d448f46032a910a87f673e85bc1d2e16c88195fc3f66e8ac2cb79ad5b` |
-| `Offsets.hpp` | 30,307,595 | `315db4d5292483e75a23b23f3a49319b4cb83c8d159c0f4baa1def84ac254208` |
+| `Offsets.hpp` | 30,300,947 | `a58886616a05ce76eae57342dd2577bb0b55add5929534df6556e231e5589d4c` |
 | `script.json` | 87,066,553 | `2c7e2f4e17ad386782e6724848365bae0c4d1d267e6f54fff39e6bada84297f8` |
 | `stringliteral.json` | 5,506,846 | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
 
@@ -134,11 +135,11 @@ it on a fresh checkout.
 
 | File | Bytes | SHA-256 |
 |------|------:|---------|
-| `dump.cs` | 59,423,447 | `7713841b0500970b296ac54f71f83f3c9db0c5133b3cebfeef1e019501841cf1` |
+| `dump.cs` | 59,417,280 | `a5c3d0244668b4ac2609a24a5a493cd03b049a8e2d404f7165fce7e09bf35add` |
 | `global-metadata_v29_(0x0).dat` | 45,771,520 | `53a6fd99dc53ce57bc6a793bc3c8f7cffd587f44747405686ac30093ac58379f` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
 | `libil2cpp_(0x0).so` | 173,792,784 | `d9911cf16a127b496c9b9aecda5a0c1a46deaeea7fa7f9ad6da0c49ee3d847ab` |
-| `Offsets.hpp` | 30,232,166 | `a1c16120a0debc5ad07b9bb06b3d67d59f84ae69c34f3f6973f2d7b10a2f88b9` |
+| `Offsets.hpp` | 30,231,841 | `430fcbfef3d99c43c09bc8e19fb87ebf4227ba739a524a993a2832e0941fdd50` |
 | `script.json` | 87,029,630 | `a06180bcfb985507e7c049dd1a63cadd79e1dcb8c1f0d3ed51a8125afccde2bf` |
 | `stringliteral.json` | 5,506,846 | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
 
@@ -158,7 +159,7 @@ output: 44,820 type blocks, 299,804 field constants + 17 BASE constants,
 | `dump.cs` | 77,670,282 | `f5d700b2e32673a370c41940f5e965b3664bcf01f201a06872914d2dbc0aa0d3` |
 | `global-metadata_v23_(0x0).dat` | 63,951,972 | `4392275ddf22686042ca6501d7e190d3175f5d58aad35da93774ec6a567d9ce4` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
-| `Offsets.hpp` | 35,198,223 | `f832722e8601eaf5b620914a42c225c25260be97250a9eecaf773df51ee5f543` |
+| `Offsets.hpp` | 35,190,658 | `966142d5c2d525be28558218b43dd89be67c1966a8f9c531aea5e5759f33830e` |
 | `script.json` | 124,930,375 | `b1b905d4369cc7c8311f9ae50e2d803af2f92780e6a38c228419ef5c1fa75483` |
 | `stringliteral.json` | 7,361,631 | `6352af63e0779ebe2f6e60fa6c45beedae002ee0a5f0a500ff99c81f3917fb93` |
 
@@ -226,7 +227,7 @@ steps below.
 2. Place the Free Fire MAX 2.135.1 pair at `input/libil2cpp.so` and
    `input/global-metadata.dat` (hashes above). For the FFN sets, place the
    decoded pair under `input_ff/` as listed in the target-input table.
-3. `python -m unittest discover -s tests -v` → 23 tests OK.
+3. `python -m unittest discover -s tests -v` → 24 tests OK.
 4. `python tools/gen_static.py` → regenerates the static set in `outputs_v8a/`
    (full generic `Offsets.hpp` for the MAX pair, label `Free Fire MAX 2.135.1
    (v8a / 64-bit)`); `python tools/build_offsets.py` → rebuilds the same generic
@@ -260,7 +261,14 @@ steps below.
   offset and are skipped): 40,714 type blocks / 264,978 field constants + 12
   BASE constants on MAX v31, 44,820 / 299,804 + 17 on CODM v23 and
   40,418 / 263,910 + 12 on FFN v29; 0 types are skipped as unresolved. Any
-  future unresolvable-layout type is counted in the build log.
+  future unresolvable-layout type is counted in the build log. Value-type
+  (struct/enum) instance fields are emitted struct-relative (no Il2CppObject
+  header) — `UnityEngine_Vector3_x = 0x0`, `y = 0x4`, `z = 0x8`, enum
+  `_value = 0x0` — while class fields stay object-pointer-relative (header
+  included) and statics stay static-block-relative; the header's
+  `// Conventions:` block states all four scopes. Zero-valued value-type
+  instance fields are expected: every enum `_value` (5,285 on MAX) plus
+  struct fields that sit at value-type offset `0x0` (751 on MAX).
 - The `InitBase` chain derivation covers both pointer sizes: the instruction
   walk resolves FFN v8a (`InitBase 0xA98DF40`) and v7a (`InitBase 0xA3F8604`,
   GOT `0xA1612C4`, StaticClass `0x5C`, InitField `0x30`, InitFlag `0x74`), and

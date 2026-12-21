@@ -208,7 +208,7 @@ def write_dump_cs(ic, path: str, va_base: int = DEFAULT_VA_BASE, progress=None) 
                         fmods = ic.field_modifiers(attrs)
                         off = offs[j] if j < len(offs) else 0
                         if is_vt and not (attrs & 0x40) and not (attrs & 0x10):
-                            off -= 16
+                            off -= ic.L.header
                         buf.w(f"\t{fmods}{ftype} {fname}; // 0x{off:x}\r\n")
                         stats["fields"] += 1
                 buf.w("\r\n\t// Methods\r\n")

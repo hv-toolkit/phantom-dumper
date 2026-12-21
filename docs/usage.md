@@ -251,7 +251,7 @@ Hex fields accept `0x…` or bare hex. Unknown `mode` falls back to
 | `python -m core.xapk info\|extract` | XAPK/APK/APKS/ZIP inspection and extraction |
 | `python -m core.memdump processes\|dump\|selftest` | Live attach and replay |
 | `python -m core.ida_bridge status\|summary\|pull\|crosscheck [so] [md]\|manifest [so] [md] [out]` | IDA export bridge + target manifest |
-| `python -m unittest discover -s tests -v` | 23 offline unit tests |
+| `python -m unittest discover -s tests -v` | 24 offline unit tests |
 
 ## Troubleshooting
 

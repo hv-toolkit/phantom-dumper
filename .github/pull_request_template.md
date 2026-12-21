@@ -22,7 +22,7 @@
 | Check | Result |
 |-------|--------|
 | `python -m compileall -q app.py core tools tests` | |
-| `python -m unittest discover -s tests -v` (23 tests) | |
+| `python -m unittest discover -s tests -v` (24 tests) | |
 | `python app.py --selftest` (44 checks, needs MAX `input/` pair) | |
 | `python tools/verify_offsets.py` (`errors=0`) | |
 | `python tools/verify_output.py` / `verify_json.py` | |

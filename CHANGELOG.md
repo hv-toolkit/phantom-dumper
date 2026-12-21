@@ -48,27 +48,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     0 unresolved-layout types skipped). The canonical 401-label template
     rewrite (`rewrite()`/`build()`) stays as a legacy unit-test fixture.
     MAX full result: 40,714 type blocks, 264,978 field constants + 12 BASE
-    constants, 346,428 CRLF lines, 30,428,930 B, SHA-256
-    `35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43`.
+    constants, 346,433 CRLF lines, 30,422,272 B, SHA-256
+    `4b27d143aded6612820d530a2c9f6d73a952267bcdf7264d19da6c57b656e3cd`.
     `gen_static.py` and the GUI Offset Dumper always emit `Offsets.hpp`.
   - `core/ida_bridge.py` + `tools/ida_export.py`: `manifest [so] [md] [out]`
     writes `ida/ida_targets.json`; `ida_export.py` reads it and falls back to
     the MAX defaults when absent. Cross-check is strict only on the MAX
     reference target.
 - **New verified targets**: Free Fire 1.135.1 v8a/v7a generic `Offsets.hpp`
-  (both with derived InitBase chains); Call of Duty: Mobile 1.0.60
-  (`libunity.so` + metadata v23) full static set in `outputs_codm/` (53,219
-  types, 493,116 methods, 485,895 live, 66,721 literals, 44,820 type blocks /
-  299,804 field constants in `Offsets.hpp`, 0 skipped, 0 `?` names).
+  (both with derived InitBase chains; 30,300,947 B / SHA-256 `a5888661…589d4c`
+  v8a and 30,231,841 B / SHA-256 `430fcbfe…941fdd50` v7a); Call of Duty:
+  Mobile 1.0.60 (`libunity.so` + metadata v23) full static set in
+  `outputs_codm/` (53,219 types, 493,116 methods, 485,895 live, 66,721
+  literals, 44,820 type blocks / 299,804 field constants in `Offsets.hpp`,
+  0 skipped, 0 `?` names; 35,190,658 B / SHA-256 `966142d5…9f33830e`).
 - **MAX full generic `Offsets.hpp`**: the Free Fire MAX 2.135.1 v8a reference
-  pair now gets the full generic metadata-driven header (40,714 type blocks,
-  264,978 field constants + 12 BASE constants, 346,428 CRLF lines, 0 skipped,
-  0 `?`, 30,428,930 B, SHA-256 `35c12d0b…12eb43`); the FFN 1.135.1 v8a/v7a and
-  CODM 1.0.60 generic headers are unchanged.
-- **Tests**: 23 offline unit tests — synthetic v23 stock/compact metadata,
+  pair gets the full generic metadata-driven header (40,714 type blocks,
+  264,978 field constants + 12 BASE constants, 346,433 CRLF lines, 0 skipped,
+  0 `?`, 30,422,272 B, SHA-256 `4b27d143…b656e3cd`).
+- **Struct-relative value-type offsets + `// Conventions:` block**:
+  `generic_build()` now emits struct/enum instance fields relative to the
+  value-type start (no Il2CppObject header), matching `dump.cs` and real
+  memory layout (`UnityEngine_Vector3_x = 0x0`, `y = 0x4`, `z = 0x8`; enum
+  `_value = 0x0`); class instance fields stay object-pointer-relative (header
+  included) and static fields stay static-block-relative (`0x0` = first
+  static). Every generated header carries a 5-line `// Conventions:` block
+  after the two header lines explaining all four scopes. Applies to MAX, FFN
+  v8a/v7a and CODM.
+- **Tests**: 24 offline unit tests — synthetic v23 stock/compact metadata,
   field-offset precedence per version, generic `Offsets.hpp` builder
   (including `build_for()` taking the generic path on the MAX reference
-  target), IDA target manifest, dependency auto-install and pip-failure paths.
+  target, and struct-relative value-type offsets + conventions block),
+  IDA target manifest, dependency auto-install and pip-failure paths.
 
 ### Changed
 
@@ -77,7 +88,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
 - GUI header subtitle now reads `metadata v23–v31`.
 - Docs, tool README and PR/issue templates reflect the standalone pipeline
-  (23 offline tests, v23–v31 metadata, generic `Offsets.hpp`).
+  (24 offline tests, v23–v31 metadata, generic `Offsets.hpp`).
+
+### Fixed
+
+- **32-bit `dump.cs` value-type offsets** (`core/dumpers.py`): the instance
+  field offset adjustment subtracted a hardcoded `16` instead of the pointer
+  header (`ic.L.header`: `0x10` on 64-bit, `0x8` on 32-bit), producing negative
+  offsets such as `0x-8` for FFN v7a `struct Vector3` fields. Now
+  `x = 0x0`, `y = 0x4`, `z = 0x8`; 64-bit `dump.cs` outputs are byte-identical.
+  FFN v7a `dump.cs` regenerated: 59,417,280 B, SHA-256
+  `a5c3d0244668b4ac2609a24a5a493cd03b049a8e2d404f7165fce7e09bf35add`.
+- **`tools/build_offsets.py` CLI standalone run**: `main()` inserted the repo
+  root into `sys.path` after importing `core.*`, so `python tools/build_offsets.py`
+  failed with `ModuleNotFoundError: No module named 'core'`; the path insert
+  now runs first.
 
 ## [1.0.0] - 2026-12-20
 

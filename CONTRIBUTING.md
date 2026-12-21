@@ -44,7 +44,7 @@ Architecture details and extension points: [`docs/architecture.md`](docs/archite
 
 | Change touches | Required checks |
 |----------------|-----------------|
-| Anything | `python -m unittest discover -s tests -v` (23 tests) and `python -m compileall -q app.py core tools tests` |
+| Anything | `python -m unittest discover -s tests -v` (24 tests) and `python -m compileall -q app.py core tools tests` |
 | `core/elf.py`, `core/metadata.py`, `core/ace.py`, `core/layout.py`, `core/il2cpp.py`, `core/dumpers.py`, `core/finders.py`, `app.py` | Above + `python app.py --selftest` (44 checks, requires the MAX input pair) against the reference hashes |
 | `tools/build_offsets.py`, `tools/templates/Offsets.hpp` | Unit tests + `python tools/build_offsets.py` + `python tools/verify_offsets.py` (`errors=0`, SHA-256 unchanged) |
 | `core/xapk.py` | Unit tests (synthetic dual-ABI bundle) + selftest XAPK import steps |

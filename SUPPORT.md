@@ -36,7 +36,7 @@ authorized to analyze.
 ## Quick self-check before filing
 
 ```powershell
-python -m unittest discover -s tests -v     # 23 offline tests — must pass on any clone
+python -m unittest discover -s tests -v     # 24 offline tests — must pass on any clone
 python app.py --selftest                    # 44 checks — needs the MAX reference pair in input/
 python tools/verify_offsets.py              # errors=0 against the locked Offsets.hpp hash
 ```

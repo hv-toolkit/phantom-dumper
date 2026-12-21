@@ -26,8 +26,8 @@ Yes. Import the bundle (or point `elf_path` / `md_path` at the pair) and run the
 pipeline. CR/MR discovery is per-binary (MAX v29–v31, FFN and CODM v23 layouts
 are handled). `Offsets.hpp` is generated for every target: the MAX 2.135.1 v8a
 reference pair is built as a full generic metadata-driven header too (40,714 type
-blocks, 264,978 field constants + 12 BASE constants, 30,428,930 B, SHA-256
-`35c12d0b…12eb43`), same as every other build (see below).
+blocks, 264,978 field constants + 12 BASE constants, 30,422,272 B, SHA-256
+`4b27d143…b656e3cd`), same as every other build (see below).
 
 ### Which Python and libraries are required?
 
@@ -86,8 +86,12 @@ StaticClass, InitField, InitFlag on instruction-walk builds; descriptor
 slot, InitHelper, InitDescriptorClass, StaticClass, InitField, InitTail,
 UsageDest, MetadataUsagesTable, MetadataUsageSlots on protected v23+
 builds; only when nothing resolves is the chain emitted as `0x0` with a
-note), then one `static constexpr uintptr_t` per instance/static field
-(literal fields skipped, colliding identifiers suffixed `_2`, `_3`, …).
+note), a 5-line `// Conventions:` block after the two header lines, then one
+`static constexpr uintptr_t` per instance/static field (literal fields
+skipped, colliding identifiers suffixed `_2`, `_3`, …). Struct/enum instance
+fields are struct-relative (no Il2CppObject header: `UnityEngine_Vector3_x =
+0x0`, `y = 0x4`, `z = 0x8`; enum `_value = 0x0`); class instance fields keep
+the header included and statics stay static-block-relative.
 Every field-bearing type whose layout resolves is emitted — the CODM v23
 and FFN v29 builds skip 0 types (17 CODM types have only `const` fields,
 which carry no offset). Verified generic headers exist for the Free Fire MAX
@@ -98,7 +102,7 @@ v8a/v7a and CODM 1.0.60 (see [`docs/verification.md`](verification.md)).
 
 Yes, if `input/libil2cpp.so` / `input/global-metadata.dat` are not present. The
 selftest drives the real workers against the MAX reference pair. On a fresh
-clone run `python -m unittest discover -s tests -v` (23 tests, no large inputs).
+clone run `python -m unittest discover -s tests -v` (24 tests, no large inputs).
 Once the pair is in `input/`, run `python app.py --selftest` for the 44-check
 GUI test.
 

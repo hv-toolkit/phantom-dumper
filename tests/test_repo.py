@@ -385,6 +385,61 @@ class OffsetsGenericTests(unittest.TestCase):
             self.assertNotIn("m_C", text)
             self.assertTrue(text.endswith("};\r\n"))
 
+    def test_generic_build_value_type_offsets_struct_relative(self):
+        class FakeIC:
+            ps = 8
+            cr = 0x111
+            mr = 0x222
+
+            def __init__(self):
+                self.md = types.SimpleNamespace(
+                    version=29,
+                    type_defs=[{"field_count": 3, "fieldStart": 0},
+                               {"field_count": 1, "fieldStart": 3},
+                               {"field_count": 1, "fieldStart": 4}],
+                    fields=[{"nameIndex": 0, "typeIndex": 0},
+                            {"nameIndex": 1, "typeIndex": 0},
+                            {"nameIndex": 2, "typeIndex": 1},
+                            {"nameIndex": 3, "typeIndex": 0},
+                            {"nameIndex": 4, "typeIndex": 0}],
+                    string=lambda i: ["m_X", "m_Y", "s_Zero", "value__", "m_A"][i],
+                    type_name=lambda ti: ["Game.Vec3", "Game.Kind", "Game.Player"][ti])
+                self.L = types.SimpleNamespace(
+                    ptr_ty=0x333, type_count=3, field_offsets_ptr=0x444, header=16,
+                    tinfo=lambda ty: (0, 0x10 if ty == 1 else 0))
+                self.e = types.SimpleNamespace(path="libil2cpp.so")
+
+            def field_offsets_ex(self, ti):
+                return ([0x10, 0x14, 0x8] if ti == 0 else [0x10]), "layout"
+
+            def is_enum(self, ti):
+                return ti == 1
+
+            def is_valuetype(self, ti):
+                return ti in (0, 1)
+
+            def is_interface(self, ti):
+                return False
+
+            def name_of(self, data, bits):
+                return "System.Int32"
+
+        ic = FakeIC()
+        with tempfile.TemporaryDirectory(prefix="phantom_gen_") as tmp:
+            dst = os.path.join(tmp, "Offsets.hpp")
+            build_offsets.build_for(ic, dst, label="VT Test", verbose=False)
+            with open(dst, "rb") as fh:
+                text = fh.read().decode("utf-8")
+            self.assertIn("// Conventions:", text)
+            self.assertIn("    // Game.Vec3 (struct)", text)
+            self.assertIn("Game_Vec3_m_X = 0x0;  // System.Int32 (instance)", text)
+            self.assertIn("Game_Vec3_m_Y = 0x4;  // System.Int32 (instance)", text)
+            self.assertIn("Game_Vec3_s_Zero = 0x8;  // System.Int32 (static)", text)
+            self.assertIn("    // Game.Kind (enum)", text)
+            self.assertIn("Game_Kind_value = 0x0;  // System.Int32 (instance)", text)
+            self.assertIn("    // Game.Player (class)", text)
+            self.assertIn("Game_Player_m_A = 0x10;  // System.Int32 (instance)", text)
+
     def test_build_targets_manifest(self):
         fake = types.SimpleNamespace(cr=0x111, mr=0x222, e=object())
 
