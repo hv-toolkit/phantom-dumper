@@ -181,7 +181,7 @@ python -m core.emulator install <bundle> [--launch]
 python -m core.emulator launch  <package> [--activity .MainActivity]
 python -m core.emulator dump    [--package <pkg>] [--mode auto|memory|installed] [--out <dir>]
                                 [--launch] [--wait 20] [--pipeline] [--va-base 0x0]
-python -m core.emulator selftest [--verbose]         # 31 offline checks
+python -m core.emulator selftest [--verbose]         # 33 offline checks
 ```
 
 Common flags: `--adb <path>` (override auto-detect), `--serial <serial>`
@@ -277,6 +277,84 @@ python -m core.memdump selftest
 
 This path is Windows + ELF64/AArch64-oriented.
 
+<a id="runtime-derive"></a>
+
+## Runtime offset derivation (`tools/derive_runtime.py`)
+
+Derives live/offline runtime offsets for the three reference targets and writes
+`outputs_runtime/<slug>/runtime_derived.json` (`schema:
+phantom-dumper/runtime-derived/v1`) plus `RUNTIME_OFFSETS.md`. The output tree is
+gitignored (`/outputs_*/`); the reference captures under `runtime_*/` are only
+used for cross-checking.
+
+| Target | Slug | Default static pair | Reference |
+|--------|------|---------------------|-----------|
+| `ffmax` | `ffmax_2.136.1` | `input/libil2cpp.so` + `input/global-metadata.dat` | `runtime_ffmax_2.136.1/runtime_offsets.json` |
+| `ffn` | `ffn_1.135.1` | `input_ff/arm64-v8a/libil2cpp.so` + `input_ff/global-metadata.dat` | `runtime_ffn_1.135.1/runtime_offsets.json` |
+| `codm` | `codm_1.0.60` | `input_codm/arm64-v8a/libunity.so` + `input_codm/global-metadata.dat` | `runtime_codm_1.0.60/runtime_offsets.json` |
+
+### Modes
+
+- **Offline** — `--offline` derives from the static pair only (`flat=False`,
+  structural ELF), compares `inputs` + `runtime_offsets` against the reference
+  and, when inputs match, emits `static_cross_check`. `ffn`/`codm` offline exit
+  non-zero unless `same_build=True` and `cross_check.all_match=True`; `ffmax`
+  offline tolerates a different build (the repo `input/` pair is 2.135.1, the
+  reference capture is 2.136.1: expected `same_build=False` with 88 RO
+  mismatches) and reports it without failing.
+- **Live** — default mode (no `--offline`/`--reuse-dump`). Attaches to an online
+  device (`--serial`, default `127.0.0.1:21503`), or launches with `--launch`
+  (`--force-stop` first if requested), waits for the app pid (`--wait`), verifies
+  the mapped target ELF (`libil2cpp.so` / `libunity.so`) by ELF header + writable
+  PT_LOAD overlap, waits for metadata (`--settle`), dumps a flat image and
+  metadata into `outputs_runtime/<slug>/dumps/`, then waits for runtime
+  readiness: classic targets require the query method's `InitBase` class to be
+  resolved with guard byte `1`, GOT slot `base+initbase` and method-pointer slot
+  `base+rva`; CODM requires the title-screen usage slot at `base+0x10495DD0` to
+  be non-zero before dumping (otherwise it raises a clear error and writes
+  nothing). `--pull-static` pulls the on-device ELF named in `/proc/<pid>/maps`
+  into `dumps/`-adjacent `static/` and uses the dumped metadata as the
+  structural pair; without it FFMAX uses the flat dumped pair (`flat=True`,
+  `same_build=False`, no `static_cross_check`). `--static-so` / `--static-md`
+  override the pair; `--no-static` forces the flat dumped pair.
+- **Reuse** — `--reuse-dump` replays a saved `outputs_runtime/<slug>/dumps/`
+  (`dump_meta.json` + `maps.json` + `heap_pages.json` + flat image) through
+  `ReplayMem` without any ADB connection, cross-checks the same structural
+  pair and probe.
+
+### Outputs and options
+
+- `runtime_derived.json` — `inputs`, `module`, `runtime_offsets`,
+  `runtime_values_this_run`, optional `static_cross_check`, `modules`,
+  `evidence`, `mode` (`offline` / `live` / `reuse-dump`), `same_build`,
+  `cross_check` (`checked`, `skipped`, `mismatches`, `all_match`). Key order is
+  stable: schema/target/package/abi/device/captured/capture/inputs/module/
+  runtime_offsets/runtime_values_this_run/static_cross_check/modules/evidence/
+  mode/same_build/cross_check.
+- `RUNTIME_OFFSETS.md` — compact human summary (probe match, guard/GOT/InitBase/
+  class layout, registration tables, CODM metadata usages/descriptor chain/field
+  table).
+- `dumps/dump_meta.json`, `maps.json`, `heap_pages.json`, flat
+  `<libil2cpp|libunity>_(0xBASE).so`, `global-metadata_v<ver>_(0xBASE).dat` for
+  live/reuse captures (large, disk-only).
+- `--ref <path>` overrides the reference JSON; `--no-ref` skips cross-check;
+  `--out <dir>` changes the output root. Exit status is non-zero on any target
+  exception or failed offline gate; live/reuse failures are reported per target
+  and continue across `--target all`.
+
+```powershell
+python tools/derive_runtime.py --target ffn --offline
+python tools/derive_runtime.py --target ffn --pid 3430 --settle 240
+python tools/derive_runtime.py --target ffmax --pid 17872 --pull-static --settle 240
+python tools/derive_runtime.py --target ffn --reuse-dump
+python tools/derive_runtime.py --target all --offline --out "$env:TEMP\offline_all"
+```
+
+CODM live capture is blocked on this MEmu host by the game's unauthorized-emulator
+attention popup (code `15035`, "Don't borrow third-party apps (unofficial
+emulators, etc.)"); offline CODM derivation still builds and cross-checks the
+full structural chain (`same_build=True`, `all_match=True`).
+
 ## IDA Pro workflow
 
 1. Open `libil2cpp.so` in IDA Pro 9.x and let auto-analysis finish.
@@ -347,8 +425,9 @@ keys (`elf_path`, `md_path`, `out_dir`, `ida_export`, `xapk_path`, `adb_path`,
 | `python -m core.xapk info\|extract` | XAPK/APK/APKS/ZIP inspection and extraction |
 | `python -m core.memdump processes\|dump\|selftest` | Live attach and replay |
 | `python -m core.emulator programs\|doctor\|start\|devices\|info\|install\|launch\|dump\|selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump |
+| `python tools/derive_runtime.py --target {ffmax,ffn,codm,all} [--offline / --pid PID / --reuse-dump]` | Runtime offset derivation + reference cross-check into `outputs_runtime/<slug>/` |
 | `python -m core.ida_bridge status\|summary\|pull\|crosscheck [so] [md]\|manifest [so] [md] [out]` | IDA export bridge + target manifest |
-| `python -m unittest discover -s tests -v` | 47 offline unit tests |
+| `python -m unittest discover -s tests -v` | 50 offline unit tests |
 
 ## Troubleshooting
 

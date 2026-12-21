@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Runtime offset derivation (`tools/derive_runtime.py`)**: derives runtime
+  coordinates for Free Fire MAX 2.136.1, Free Fire 1.135.1 and CODM 1.0.60 from
+  a structural static pair (`--offline`), a live ADB attach + image/metadata dump
+  (default; `--pid`, `--launch`, `--pull-static`, `--static-so`/`--static-md`,
+  `--no-static`), or a saved `outputs_runtime/<slug>/dumps/` replay
+  (`--reuse-dump`). Writes gitignored `outputs_runtime/<slug>/runtime_derived.json`
+  (`phantom-dumper/runtime-derived/v1`) + `RUNTIME_OFFSETS.md`, dumps under
+  `dumps/` (`dump_meta.json`, `maps.json`, `heap_pages.json`, flat
+  `<libil2cpp|libunity>_(0xBASE).so`, `global-metadata_v<ver>_(0xBASE).dat`),
+  and cross-checks `runtime_offsets` against the tracked `runtime_*/` captures.
+  Live readiness gates wait for the verified target ELF + metadata, then for
+  classic builds the resolved `InitBase` `GameFacade` class, guard byte, GOT slot
+  and method-pointer slot; for CODM the title-screen usage slot
+  `base+0x10495DD0` (else clear error, no dump written).
+  - `core/emulator.py`: `AdbProcessMemory` bulk reads ≥1 MiB via on-device
+    `dd` + `gzip -1` + `adb pull` with direct-`dd` fallback; metadata fd-size
+    probe and mapping-aware metadata scan; duplicate `r--p` mmap rejection and
+    zero-magic metadata patching (selftest now 33 checks).
+  - `core/memdump.py`: writable `PT_LOAD` overlap image verification, lenient
+    zero-magic metadata header probe + patch-on-dump, soname-derived dump names
+    (`libunity_(0xBASE).so`), metadata-start scan with expected size.
+  - `core/finders.py`: normalize relocated usages pointers when deriving the
+    v23 descriptor chain from a dumped memory image.
+  - Verified 2026-12-21 on MEmu Android 9 (`127.0.0.1:21503`): FFN live
+    `all_match=True` 427/53/0, FFMAX live (`--pull-static`) `all_match=True`
+    364/52/0, both reuse-dump replays identical; offline all targets pass FFN
+    425/55/0 + CODM 694/191/0 and report FFMAX's expected 2.135.1-vs-2.136.1
+    build diff (88 RO mismatches). CODM live capture is blocked on that host by
+    the game's unauthorized-emulator attention popup (`15035`); offline CODM
+    structural cross-check is complete.
 - **Runtime dependency auto-install (`core/deps.py`)**: `app.py` and
   `tools/gen_static.py` call `deps.bootstrap()` on startup, and
   `core/finders.py` / `core/ace.py` call `deps.ensure()` on first use; missing
@@ -150,22 +180,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     --launch --wait --pipeline --va-base]`, `selftest [--verbose]`; attach
     commands auto-start by default and accept `--no-start`, `--emu-exe`,
     `--boot-wait`.
-  - `core.emulator._selftest`: 31 checks on in-memory fakes (no adb/emulator
+  - `core.emulator._selftest`: 33 checks on in-memory fakes (no adb/emulator
     required), including launcher find/start/not-installed/missing-exe/
     early-exit/timeout, `ensure_device`, `attach(auto_start=True)`,
-    `memuc listvms` parsing and the MEmu hand-off wait past the exit grace.
-- **Tests**: 47 offline unit tests — synthetic v23 stock/compact metadata,
+    `memuc listvms` parsing, the MEmu hand-off wait past the exit grace,
+    duplicate `r--p` mmap rejection + zero-magic metadata patch, and bulk-read
+    fast path/fallback.
+- **Tests**: 50 offline unit tests — synthetic v23 stock/compact metadata,
   field-offset precedence per version, generic `Offsets.hpp` builder
   (including `build_for()` taking the generic path on the MAX reference
   target, and struct-relative value-type offsets + conventions block),
   IDA target manifest, dependency auto-install and pip-failure paths,
-  settings example ↔ defaults parity, and 22 emulator tests (endpoint table,
+  settings example ↔ defaults parity, and 25 emulator tests (endpoint table,
   discovery, attach error codes, root modes, maps/regions, ABIs/native bridge,
   split classification/selection, AXML/APK/bundle manifests, install retries
   and failures, launch, runtime dump memory ELF32 + auto→installed fallback,
-  runtime error codes, ELF32 memdump header/soname, host launcher discovery +
-  spawn/wait/error paths + `attach(auto_start=True)`, MEmu `memuc.exe`
-  candidates + hand-off/grace wait). `app.py --selftest` is
+  runtime error codes, ELF32 memdump header/soname, zero-magic metadata header +
+  patch, duplicate mmap rejection, bulk-read fast path/fallback, host launcher
+  discovery + spawn/wait/error paths + `attach(auto_start=True)`, MEmu
+  `memuc.exe` candidates + hand-off/grace wait). `app.py --selftest` is
   now 51 checks (Emulator tab widgets, missing-adb error hint without traceback,
   install-without-bundle clean error, Start Emulator missing-exe hint + start
   UI render).
@@ -177,9 +210,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
 - GUI header subtitle now reads `metadata v23–v31`.
 - Docs, tool README and PR/issue templates reflect the standalone pipeline
-  (47 offline tests, 51-check GUI selftest, 31-check emulator selftest,
+  (50 offline tests, 51-check GUI selftest, 33-check emulator selftest,
   v23–v31 metadata, generic `Offsets.hpp`, emulator attach/auto-start/install/
-  runtime dump, 11 tabs, 19 settings keys).
+  runtime dump, 11 tabs, 19 settings keys), plus the runtime derivation CLI
+  (`tools/derive_runtime.py`, `outputs_runtime/`, live/reuse/offline modes and
+  CODM's title-screen readiness gate).
 
 ### Fixed
 

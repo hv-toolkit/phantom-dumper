@@ -2812,7 +2812,7 @@ def _selftest() -> int:
           and app.v_emu_mode.get() == "auto",
           "Emulator tab widgets present (mode %s)" % app.v_emu_mode.get())
     check(emulator._selftest(verbose=False) == 0,
-          "emulator selftest: 31/31 checks")
+          "emulator selftest: 33/33 checks")
     adb_backup = app.v_adb.get()
     app.v_adb.set(os.path.join(tmp, "missing_adb.exe"))
     app.on_emu_scan()

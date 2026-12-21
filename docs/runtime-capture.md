@@ -6,6 +6,12 @@ InitBase globals, class layouts and live values) for the builds that were
 running on 2026-12-20. Nothing in the tool reads these files at runtime — they
 are archival evidence that sits beside the static pipeline.
 
+`tools/derive_runtime.py` uses the three `runtime_offsets.json` files as the
+reference for its `cross_check` and writes derived outputs to the gitignored
+`outputs_runtime/<slug>/` tree (`runtime_derived.json` + `RUNTIME_OFFSETS.md`,
+plus live/reuse `dumps/`). See [`usage.md`](usage.md#runtime-derive) and
+[`verification.md`](verification.md#runtime-derive-verification).
+
 | Folder | Target | Package | ABI | PID | Captured (UTC+8) |
 |--------|--------|---------|-----|-----|------------------|
 | `runtime_codm_1.0.60/` | Call of Duty: Mobile 1.0.60 | `com.activision.callofduty.shooter` | arm64-v8a | 19547 | 2026-12-20T22:32:58+08:00 |

@@ -189,13 +189,17 @@ def elf_soname(mem, base: int, info: dict) -> str:
     return ""
 
 
-def parse_metadata_header(hdr: bytes):
+def parse_metadata_header(hdr: bytes, allow_zero_magic: bool = False):
     """(version, total_size) if `hdr` starts with a valid Il2Cpp metadata header
-    (32 offset/size u32 pairs, total = max(offset+size)), else None."""
+    (32 offset/size u32 pairs, total = max(offset+size)), else None.
+    `allow_zero_magic` tolerates a zeroed sanity dword: some protected builds
+    zero 0xFAB11BAF in the live decrypted buffer while keeping the version and
+    the pair table valid (the on-disk file stays encrypted)."""
     if len(hdr) < MD_HDR_LEN:
         return None
     sanity, version = struct.unpack_from("<Ii", hdr, 0)
-    if sanity & 0xFFFFFFFF != MD_MAGIC:
+    sanity &= 0xFFFFFFFF
+    if sanity != MD_MAGIC and not (allow_zero_magic and sanity == 0):
         return None
     if version < 23 or version > 31:
         return None
@@ -536,26 +540,140 @@ class FileMemory:
 
 
 # ====================================================================== finders
-def find_elf_image(mem, log=None):
-    """Locate the libil2cpp ELF image (ELF64 AArch64 or ELF32 ARM/x86):
-    module list first, then a VMA scan for the ELF magic. Returns
-    {base, span, soname, machine, class, via} or None."""
-    say = log or (lambda *a: None)
+ELF_PREFER_TOKENS = ("libil2cpp", "libunity")
+_WRITE_PROTECTS = (PAGE_READWRITE, PAGE_WRITECOPY, PAGE_EXECUTE_READWRITE,
+                   PAGE_EXECUTE_WRITECOPY)
+
+
+def _strip_deleted(path: str) -> str:
+    p = (path or "").strip()
+    if p.endswith(" (deleted)"):
+        p = p[:-len(" (deleted)")]
+    return p
+
+
+def _elf_candidates(mem, prefer=ELF_PREFER_TOKENS):
+    """(base, name, via) candidates from modules() plus raw maps() rows at file
+    offset 0 whose path matches a prefer token (a whole-file r--p duplicate
+    mmap shows up as its own offset-0 row and can shadow the real PT_LOAD
+    load base). Falls back to regions() rows when maps() is unavailable."""
+    out = []
+    seen = set()
     try:
         mods = mem.modules()
     except Exception:
         mods = []
     for mo in mods:
         nm = (mo.get("name") or "").lower()
-        if "libil2cpp" in nm:
-            base = mo["base"]
-            info = read_elf_info(mem, base)
-            if info:
-                soname = elf_soname(mem, base, info) or mo.get("name") or "libil2cpp.so"
-                say("[+] libil2cpp module: %s @ 0x%X (ELF%d span %.2f MB)" % (
-                    soname, base, info["class"], info["span"] / 1048576))
-                return {"base": base, "span": info["span"], "soname": soname,
-                        "machine": info["machine"], "class": info["class"], "via": "module"}
+        if any(tok in nm for tok in prefer):
+            base = int(mo["base"])
+            if base not in seen:
+                seen.add(base)
+                out.append((base, mo.get("name") or "", "module"))
+    try:
+        rows = mem.maps()
+    except Exception:
+        rows = []
+    if rows:
+        for r in rows:
+            if int(r.get("offset") or 0) != 0 or "r" not in (r.get("perms") or ""):
+                continue
+            path = _strip_deleted(r.get("path") or "")
+            low = path.lower()
+            if not any(tok in low for tok in prefer):
+                continue
+            base = int(r["start"])
+            if base not in seen:
+                seen.add(base)
+                out.append((base, os.path.basename(path), "maps"))
+        return out
+    try:
+        regs = mem.regions()
+    except Exception:
+        regs = []
+    for r in regs:
+        path = _strip_deleted(r.get("path") or "")
+        low = path.lower()
+        if not any(tok in low for tok in prefer):
+            continue
+        base = int(r["base"])
+        if base not in seen:
+            seen.add(base)
+            out.append((base, os.path.basename(path), "region"))
+    return out
+
+
+def _writable_ranges(mem):
+    """(start, end) writable mapping ranges: maps() perms first, then
+    regions() perms/protect (FileMemory marks regions PAGE_READWRITE)."""
+    out = []
+    try:
+        rows = mem.maps()
+    except Exception:
+        rows = []
+    for r in rows:
+        if "w" in (r.get("perms") or ""):
+            out.append((int(r["start"]), int(r["end"])))
+    if out:
+        return out
+    try:
+        regs = mem.regions()
+    except Exception:
+        regs = []
+    for r in regs:
+        perms = r.get("perms")
+        if perms is not None:
+            ok = "w" in perms
+        else:
+            ok = bool(int(r.get("protect") or 0) & sum(_WRITE_PROTECTS))
+        if ok:
+            out.append((int(r["base"]), int(r["base"]) + int(r["size"])))
+    return out
+
+
+def _elf_writable_overlap(base: int, loads, w_ranges) -> bool:
+    """True when a writable PT_LOAD (PF_W, memsz > 0) overlaps a writable mapping."""
+    for _p_offset, p_vaddr, _p_filesz, p_memsz, p_flags in loads:
+        if not (p_flags & 2) or p_memsz <= 0:
+            continue
+        lo = base + p_vaddr
+        hi = lo + p_memsz
+        for a, b in w_ranges:
+            if lo < b and a < hi:
+                return True
+    return False
+
+
+def find_elf_image(mem, log=None):
+    """Locate the libil2cpp/libunity ELF image (ELF64 AArch64 or ELF32 ARM/x86):
+    module list + raw offset-0 map rows first, then a VMA scan for the ELF
+    magic as a last resort. A candidate is verified when one of its writable
+    PT_LOADs overlaps a writable mapping (rejects a whole-file r--p duplicate
+    mmap); otherwise the first valid candidate wins. Returns
+    {base, span, soname, machine, class, via} or None."""
+    say = log or (lambda *a: None)
+    w_ranges = None
+    verified = []
+    fallback = []
+    for base, name, via in _elf_candidates(mem):
+        info = read_elf_info(mem, base)
+        if not info or info["machine"] not in ELF_MACHINES:
+            continue
+        soname = elf_soname(mem, base, info) or name or "libil2cpp.so"
+        rec = {"base": base, "span": info["span"], "soname": soname,
+               "machine": info["machine"], "class": info["class"], "via": via}
+        if w_ranges is None:
+            w_ranges = _writable_ranges(mem)
+        if _elf_writable_overlap(base, info["loads"], w_ranges):
+            verified.append(rec)
+        else:
+            fallback.append(rec)
+    chosen = verified[0] if verified else (fallback[0] if fallback else None)
+    if chosen is not None:
+        say("[+] %s ELF image: %s @ 0x%X (ELF%d span %.2f MB, via %s)" % (
+            "verified" if verified else "candidate", chosen["soname"], chosen["base"],
+            chosen["class"], chosen["span"] / 1048576, chosen["via"]))
+        return chosen
     regs = mem.regions()
     total = sum(r["size"] for r in regs)
     say("[*] VMA scan: %d regions, %.1f MB committed" % (len(regs), total / 1048576))
@@ -633,9 +751,51 @@ def scan_metadata(mem, log=None, max_hits: int = 8):
     return hits[:max_hits]
 
 
+def scan_metadata_starts(mem, log=None, regions=None, max_hits: int = 8, expected_size=None):
+    """Lenient metadata header probe at region starts. Accepts a zeroed sanity
+    dword (protected builds zero 0xFAB11BAF in the live decrypted buffer) and
+    a page-rounded region whose size is within 0x10000 of the header total.
+    `expected_size` accepts a header total equal to the on-disk file size from
+    /proc/<pid>/fd. Returns [{addr, version, size, magic_zero}]."""
+    say = log or (lambda *a: None)
+    regs = list(regions) if regions is not None else list(mem.regions())
+    hits = []
+    for reg in regs:
+        rb = int(reg["base"])
+        rs = int(reg["size"])
+        if rs < MD_MIN_SIZE or rs > MD_MAX_SIZE:
+            continue
+        hdr = mem.read(rb, MD_HDR_LEN)
+        got = parse_metadata_header(hdr, allow_zero_magic=True)
+        if not got:
+            continue
+        ver, size = got
+        if size <= 0 or size > rs:
+            continue
+        if expected_size is not None:
+            ok = (size == int(expected_size))
+        else:
+            ok = (rs - size) < 0x10000
+        if not ok:
+            continue
+        magic_zero = hdr[:4] != MD_MAGIC_BYTES
+        hits.append({"addr": rb, "version": ver, "size": size, "magic_zero": magic_zero})
+        say("[+] Metadata at region start: global-metadata.dat  v%d  %.2f MB @ 0x%X%s" % (
+            ver, size / 1048576, rb, " (zeroed magic)" if magic_zero else ""))
+        if len(hits) >= max_hits:
+            break
+    hits.sort(key=lambda h: -h["size"])
+    return hits[:max_hits]
+
+
 # ====================================================================== dumps
-def so_name(base: int) -> str:
-    return "libil2cpp_(0x%X).so" % base
+def so_name(base: int, soname: str = "libil2cpp.so") -> str:
+    stem = (soname or "libil2cpp.so").strip()
+    if stem.lower().endswith(".so"):
+        stem = stem[:-3]
+    if not stem:
+        stem = "libil2cpp"
+    return "%s_(0x%X).so" % (stem, base)
 
 
 def md_name(base: int, version: int = 31) -> str:
@@ -707,7 +867,7 @@ def dump_elf_image(mem, base: int, span: int, out_path: str, log=None) -> dict:
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     t0 = time.time()
     zero = 0
-    chunk = 4 << 20
+    chunk = int(getattr(mem, "dump_chunk", 4 << 20) or (4 << 20))
     with open(out_path, "wb") as f:
         pos = 0
         while pos < span:
@@ -729,7 +889,6 @@ def dump_metadata(mem, addr: int, size: int, version: int, out_path: str, log=No
     say = log or (lambda *a: None)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     t0 = time.time()
-    h = hashlib.sha256()
     zero = 0
     chunk = 4 << 20
     with open(out_path, "wb") as f:
@@ -739,21 +898,32 @@ def dump_metadata(mem, addr: int, size: int, version: int, out_path: str, log=No
             data, z = mem.read_filled(addr + pos, n)
             zero += z
             f.write(data)
-            h.update(data)
             pos += n
-    with open(out_path, "rb") as f:
-        got = parse_metadata_header(f.read(MD_HDR_LEN))
+    magic_patched = False
+    with open(out_path, "r+b") as f:
+        hdr = f.read(MD_HDR_LEN)
+        got = parse_metadata_header(hdr)
+        if not got:
+            got = parse_metadata_header(hdr, allow_zero_magic=True)
+            if got and hdr[:4] != MD_MAGIC_BYTES:
+                f.seek(0)
+                f.write(MD_MAGIC_BYTES)
+                magic_patched = True
+                hdr = MD_MAGIC_BYTES + hdr[4:]
+                got = parse_metadata_header(hdr)
     if not got:
         raise MemDumpError("dumped metadata failed header validation: %s" % out_path)
     if got[0] != version or got[1] != size:
         say("[!] metadata header after dump: v%d %.2f MB (expected v%d %.2f MB)" % (
             got[0], got[1] / 1048576, version, size / 1048576))
     actual = os.path.getsize(out_path)
+    sha = _sha256_file(out_path)
     res = {"path": out_path, "addr": addr, "bytes": actual, "version": got[0],
-           "size": got[1], "zero_filled": zero, "sha256": h.hexdigest(),
-           "seconds": round(time.time() - t0, 2)}
-    say("[+] Wrote %s: %d bytes (%.2f MB), metadata v%d" % (
-        os.path.basename(out_path), actual, actual / 1048576, got[0]))
+           "size": got[1], "zero_filled": zero, "sha256": sha,
+           "magic_patched": magic_patched, "seconds": round(time.time() - t0, 2)}
+    say("[+] Wrote %s: %d bytes (%.2f MB), metadata v%d%s" % (
+        os.path.basename(out_path), actual, actual / 1048576, got[0],
+        " (magic patched)" if magic_patched else ""))
     return res
 
 

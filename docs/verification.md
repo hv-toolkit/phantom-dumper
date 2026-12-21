@@ -11,14 +11,16 @@ repository.
 | Gate | Command | Scope | Result |
 |------|---------|-------|--------|
 | GUI selftest | `python app.py --selftest` | 51 checks across the 11 tabs, workers, synthetic XAPK import, Emulator tab error paths, settings restore | **PASS — 51/51** |
-| Offline unit tests | `python -m unittest discover -s tests -v` | 47 tests, only git-tracked files + synthetic bundles | **OK (47/47)** |
-| Emulator selftest | `python -m core.emulator selftest` | 31 checks on in-memory fakes: endpoints, discovery, attach, root, install, launch, runtime dump, host launcher find/start/errors, attach auto-start, `memuc listvms` parse, MEmu hand-off wait | **31/31 passed** |
+| Offline unit tests | `python -m unittest discover -s tests -v` | 50 tests, only git-tracked files + synthetic bundles | **OK (50/50)** |
+| Emulator selftest | `python -m core.emulator selftest` | 33 checks on in-memory fakes: endpoints, discovery, attach, root, install, launch, runtime dump, duplicate-mmap rejection + zero-magic metadata + bulk reads/fallback, host launcher find/start/errors, attach auto-start, `memuc listvms` parse, MEmu hand-off wait | **33/33 passed** |
 | Emulator host probe (live) | `python -m core.emulator programs` / `doctor` | Real host scan (no fakes): launchers, adb candidates, devices | 2 launchers (MEmu `memuc.exe start -n MEmu`, Android AVD `jiagu_x86`), 3 adb candidates (adb 1.0.41), MEmu VM online at `127.0.0.1:21503` (Android 9 SDK 28, x86_64 + ARM native bridge, density 300) |
 | Offset verifier | `python tools/verify_offsets.py` | Structural + locked size/counts/SHA-256 check of the generic `Offsets.hpp` | `bytes=30422272 lines=346433 CRLF=346433 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | Output verifier | `python tools/verify_output.py` | Structural checks over `outputs_v8a/dump.cs` | clean |
 | JSON verifier | `python tools/verify_json.py` | Schema + cross-file consistency of `script.json` / `stringliteral.json` | clean |
 | JSON verifier (CODM v23) | `python tools/verify_json.py outputs_codm input_codm/arm64-v8a/libunity.so` | Schema + cross-file consistency of the generic v23 output | clean (`485,895` addresses match, va base `0x0`, bad va `0`, 66,721 literals, 0 bad entries) |
 | Live-capture replay | `python -m core.memdump selftest` | File-backed replay of the live dump path on the MAX pair | clean |
+| Runtime derivation (offline) | `python tools/derive_runtime.py --target all --offline --out <temp>` | Structural static-pair derivation + reference cross-check | `ffn` 425/55/0, `codm` 694/191/0 matched; `ffmax` expected build-diff (88 mismatches) |
+| Runtime derivation (live/reuse) | `python tools/derive_runtime.py --target ffn/ffmax --pid <pid> [--pull-static]` then `--reuse-dump` | Live attach capture + structural cross-check, saved-dump replay | `ffn` 427/53/0, `ffmax` 364/52/0 matched (live + reuse) |
 | IDA cross-check | `python -m core.ida_bridge crosscheck` | Probes, target RVAs, InitBase chain tokens vs. `ida/ida_export.json` | `matches 6 \| mismatches 0 \| ida_zero 0 \| ida_uninit 2` |
 
 Dependency bootstrap (`core/deps.py`) was verified on 2026-12-21 in a clean
@@ -34,6 +36,65 @@ devices` → `127.0.0.1:21503 · MEmu · device · SM_S938B`; `info` → Profile
 MEmu, Android 9 (SDK 28), ABI `x86_64`, ABI list
 `x86_64,arm64-v8a,x86,armeabi-v7a,armeabi`, Native bridge yes, Density 300,
 Fingerprint `samsung/samsung/SM-S938B:9/dev03041042:user/release-keys`.
+
+<a id="runtime-derive-verification"></a>
+
+## Runtime offset derivation (`tools/derive_runtime.py`)
+
+Verified 2026-12-21 on the MEmu Android 9 device at `127.0.0.1:21503`
+(installed packages verified: `com.dts.freefiremax` 2.136.1,
+`com.dts.freefireth` 1.135.1, `com.activision.callofduty.shooter` 1.0.60).
+The tool combines `core.metadata.Metadata`, `core.elf.Elf`,
+`core.finders.find_registrations`, `core.il2cpp.Il2Cpp` with
+`core.emulator.AdbProcessMemory` (live) or `ReplayMem` (saved dump) and writes
+`outputs_runtime/<slug>/runtime_derived.json` +
+`RUNTIME_OFFSETS.md`; `outputs_runtime/` is gitignored (`/outputs_*/`).
+
+- **Offline (`--offline`, all targets, temp `--out`)**: rc=0. `ffn` →
+  `same_build=True`, `cross_check.all_match=True`, 425 checked / 55 skipped /
+  0 mismatches; `codm` → `same_build=True`, `all_match=True`, 694 / 191 / 0;
+  `ffmax` → expected build-diff (`same_build=False`, 88 mismatches) because the
+  repo `input/` pair is 2.135.1 while the reference capture is 2.136.1; the
+  offline `ffmax` gate reports it without failing. `static_cross_check` is
+  emitted for `ffn` and `codm`, omitted for the mismatched `ffmax` pair.
+- **Live FFN (`--target ffn --pid 3430 --settle 240`)**: verified ELF
+  `libil2cpp.so @ 0x7F84D5000000` (ELF64 span 175.33 MB, via maps), metadata
+  v24 43.65 MB @ `0x7F849D259000` (zeroed magic, patched on dump). Dumps:
+  `libil2cpp_(0x7F84D5000000).so` 183,850,744 B and
+  `global-metadata_v24_(0x7F84D5000000).dat` 45,771,520 B. Readiness:
+  `initbase=0x7f849cda2680 class='GameFacade' guard=1 got_rva=0xa98df40
+  method_ok=True`. Result: `mode=live same_build=True
+  static_cross_check=True all_match=True checked=427 skipped=53 mismatches=0`.
+- **Live FFMAX (`--target ffmax --pid 17872 --pull-static --settle 240`)**:
+  cold start takes >240 s before `libil2cpp.so` maps, so attach after the app
+  reaches the lobby. Verified ELF `libil2cpp.so @ 0x7F8494F00000` (ELF64 span
+  176.61 MB, via maps), metadata v31 44.09 MB @ `0x7F84B27E8000`. Dumps:
+  `libil2cpp_(0x7F8494F00000).so` 185,188,848 B and
+  `global-metadata_v31_(0x7F8494F00000).dat` 46,232,904 B. Pulled static ELF
+  `static/libil2cpp.so` 185,141,488 B (SHA-256 `11e02387…064105`) matches the
+  reference input; metadata dump 46,232,904 B (SHA-256 `f6ba4087…851d8c`).
+  Readiness: `initbase=0x7f84b1fd7b00 class='GameFacade' guard=1
+  got_rva=0xaacf380 method_ok=True`. Result: `mode=live same_build=True
+  static_cross_check=True all_match=True checked=364 skipped=52 mismatches=0`.
+- **Reuse-dump (`--target ffn --reuse-dump`, `--target ffmax --reuse-dump`)**:
+  rc=0 for both, replaying `outputs_runtime/<slug>/dumps/` without ADB;
+  both report `mode=reuse-dump same_build=True static_cross_check=True
+  all_match=True` with the same checked/skipped counts (427/53 and 364/52).
+- **CODM live gate**: `python tools/derive_runtime.py --target codm --pid
+  13015 --settle 5` → verified `libunity.so @ 0x7F84DE47A000` (ELF64 span
+  268.12 MB) and metadata v23 60.99 MB @ `0x7F84D4983000`, then failed cleanly
+  with `RuntimeError: CODM pid 13015 still on the loading screen: slot
+  0x7f84ee90fdd0 is 0; reach the title screen first or raise --settle` (rc=1,
+  no `dumps/` written). On this MEmu host the CODM login screen shows the
+  unauthorized-emulator attention popup (`Don't borrow third-party apps
+  (unofficial emulators, etc.), 22:16:20 21-12-2026 (15035)`); guest login
+  returns to the same popup, the BSS metadata-usage slots
+  (`16246/21528/29186/30360/58376` at `0x10423D90 + d*8`) stay `0`, and the
+  title-screen slot `base+0x10495DD0` never resolves. On-device files still
+  match the static CODM pair (`libunity.so` SHA-256 `7b4a28e5…ff1d9`,
+  `global-metadata.dat` SHA-256 `4392275d…67d9ce4`); the offline CODM
+  derivation cross-checks all 694 structural rows, so CODM is evidenced offline
+  until the emulator block is lifted or the check runs on an authorized device.
 
 `tools/verify_map.py`, `audit_final.py` and `smoke_il2cpp.py` from earlier
 development rounds were removed: they depended on throwaway pickles that are no
@@ -68,14 +129,14 @@ removed afterwards.
 | XAPK import (synthetic) | 3 | Split bundle `com.dts.freefiremax` 2.135.1 (build 2135101) imports; log names `config.arm64_v8a.apk :: lib/arm64-v8a/libil2cpp.so` and `base.apk :: …/global-metadata.dat`; both ABIs extracted (`arm64-v8a` + `armeabi-v7a`) |
 | ABI selector | 1 | `v7a 32-bit` swaps to `armeabi-v7a/libil2cpp.so`, `v8a 64-bit` swaps to `arm64-v8a/libil2cpp.so`, `Auto` keeps the path |
 | Broken archive | 1 | `broken.xapk` fails cleanly with `XAPK import failed` in status and console |
-| Emulator tab | 6 | Widgets (`btn_emu_start`, `v_emu_exe`, mode `auto`) present; `emulator._selftest` 31/31; missing adb → `adb_missing` + `hint:` no traceback; install without bundle → clean error + hint; missing `emulator_exe` on Start → `emulator_not_installed` + hint, no traceback; `_ui_emu({"start": …})` renders `Started LDPlayer — 127.0.0.1:5555 online` |
+| Emulator tab | 6 | Widgets (`btn_emu_start`, `v_emu_exe`, mode `auto`) present; `emulator._selftest` 33/33; missing adb → `adb_missing` + `hint:` no traceback; install without bundle → clean error + hint; missing `emulator_exe` on Start → `emulator_not_installed` + hint, no traceback; `_ui_emu({"start": …})` renders `Started LDPlayer — 127.0.0.1:5555 online` |
 
 > **Requires the untracked input pair.** `input/libil2cpp.so` +
 > `input/global-metadata.dat` (Free Fire MAX 2.135.1 arm64-v8a) must be present,
 > because the selftest drives real workers against them. On a fresh clone, run
 > the offline unit tests instead.
 
-## Offline unit tests — 47 tests
+## Offline unit tests — 50 tests
 
 `tests/test_repo.py` uses only committed files and synthetic data, so CI runs
 it on a fresh checkout.
@@ -107,7 +168,7 @@ it on a fresh checkout.
 | | `test_compact_profile_parses` | Synthetic v23 compact (`0x50` / `0x2A`, 10 B field/param, dual image ranges `(0,1)` + `(0,1)`) parses with `v23_profile=compact`, `validate()` clean |
 | `DepsTests` | `test_ensure_auto_installs_missing_module` | Missing module triggers `python -m pip install <spec>` once, then imports the module and returns it |
 | | `test_ensure_surfaces_pip_failure` | Non-zero pip exit raises `RuntimeError` naming the failed `pip install <spec>` instead of silently continuing |
-| `EmulatorTests` (22) | `test_emulator_selftest_passes` | `core.emulator._selftest()` returns 0 (31 checks) |
+| `EmulatorTests` (25) | `test_emulator_selftest_passes` | `core.emulator._selftest()` returns 0 (33 checks) |
 | | `test_endpoint_table_is_deduped_and_ordered` | 32 unique endpoints, LDPlayer `127.0.0.1:5555` first, profiles cover all 8 emulators |
 | | `test_parse_devices_describe_and_format` | `adb devices -l` parsing, profile inference from serial/model, `format_device` label + state hint |
 | | `test_discover_probes_tcp_and_connects` | TCP pre-check gates `adb connect`; dead ports are never connected; connected rows are re-listed |
@@ -129,6 +190,9 @@ it on a fresh checkout.
 | | `test_start_emulator_errors_and_attach_auto_start` | `emulator_not_installed` (+hint, profile + installed list), missing explicit exe, `emulator_start_failed`, `emulator_timeout`, `ensure_device(auto_start=False)` → `None`, `attach(auto_start=True)` boots + attaches, no-launcher fallback logs hint and raises `no_device` |
 | | `test_memu_memuc_candidates_and_handoff_wait` | `memuc listvms` parse (injected runner + `subprocess.run` mock + `OSError` → `[]`); `emulator_programs` emits `memuc.exe start -n <vm>` with `handoff: True` per VM and falls back to `MEmu.exe` without `handoff`; hand-off launcher exits 0 and the wait runs 10 s past `EXIT_GRACE` to an online VM; non-handoff early exit fails `emulator_start_failed` only after the grace; a visible `offline` device keeps the wait alive |
 | | `test_memdump_reads_elf32_header_and_soname` | ELF32-LE header class/ptr size/machine + `DT_SONAME` extraction |
+| | `test_metadata_header_lenient_and_magic_patch` | Zeroed metadata magic tolerated with `allow_zero_magic`, metadata region-start probe finds it, `dump_metadata` patches magic back and reports `magic_patched`; `so_name` handles `libunity.so` |
+| | `test_find_elf_image_rejects_duplicate_mmap` | Whole-file `r--p` duplicate mmap is rejected in favor of the real `PT_LOAD` base with writable overlap |
+| | `test_bulk_read_fast_path_and_fallback` | ≥1 MiB reads use the bulk fast path; bulk failure falls back to direct `dd` with matching bytes |
 
 ## Locked hashes
 
@@ -264,7 +328,7 @@ steps below.
 2. Place the Free Fire MAX 2.135.1 pair at `input/libil2cpp.so` and
    `input/global-metadata.dat` (hashes above). For the FFN sets, place the
    decoded pair under `input_ff/` as listed in the target-input table.
-3. `python -m unittest discover -s tests -v` → 47 tests OK; `python -m core.emulator selftest` → 31/31 passed (both run offline on fakes).
+3. `python -m unittest discover -s tests -v` → 50 tests OK; `python -m core.emulator selftest` → 33/33 passed (both run offline on fakes).
 4. `python tools/gen_static.py` → regenerates the static set in `outputs_v8a/`
    (full generic `Offsets.hpp` for the MAX pair, label `Free Fire MAX 2.135.1
    (v8a / 64-bit)`); `python tools/build_offsets.py` → rebuilds the same generic
@@ -284,6 +348,12 @@ steps below.
    programs`, `python -m core.emulator doctor`, then `python -m core.emulator
    start --profile LDPlayer` (or `--emu-exe <path>`) and `python -m core.emulator
    devices`.
+10. Optional runtime derivation: `python tools/derive_runtime.py --target all
+    --offline --out <temp>` for the static-pair gates; live attach
+    `python tools/derive_runtime.py --target ffn --pid <pid> --settle 240` and
+    `python tools/derive_runtime.py --target ffmax --pid <pid> --pull-static
+    --settle 240` (app at lobby/title); replay
+    `python tools/derive_runtime.py --target ffn --reuse-dump`.
 
 ## Known limits
 
@@ -291,7 +361,12 @@ steps below.
   the unit tests and byte-compile.
 - `core.memdump` live attach is Windows-oriented (`ReadProcessMemory`); the
   emulator runtime dump (`core.emulator` `mode=memory`) is the cross-platform
-  live path and handles ELF32 + ELF64.
+  live path and handles ELF32 + ELF64. `tools/derive_runtime.py` live mode uses
+  `core.emulator.AdbProcessMemory` over ADB, so it needs a root-capable adb
+  shell and a game process at a ready screen (classic: title/lobby with InitBase
+  resolved; CODM: title screen with slot `base+0x10495DD0` non-zero; on MEmu the
+  CODM unauthorized-emulator attention popup code `15035` blocks login, so only
+  offline CODM derivation was verified there).
 - Emulator auto-start and the unit/selftest suites use injected spawn/list/clock
   hooks and in-memory ADB doubles, so they pass with no emulator installed; the
   live host path is `python -m core.emulator programs` / `doctor` / `start`.

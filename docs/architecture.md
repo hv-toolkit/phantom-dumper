@@ -40,12 +40,13 @@ points `python -m core.xapk` / `core.memdump` / `core.emulator` /
 | `core/finders.py` | Everything the GUI tabs call: AOB compile/scan, InitBase capstone walk, pointer-generic CR/MR discovery, method lookup, entity search, knock scan, class layout | `parse_aob`, `aob_scan`, `find_registrations`, `find_code_registration`, `find_metadata_registration` |
 | `core/dumpers.py` | Output generators: `dump.cs`, `script.json`, `stringliteral.json`, `il2cpp.h`, metadata/ELF copies, `write_all_static()` | `write_all_static(ic, outdir, va_base)` |
 | `core/xapk.py` | XAPK / APK / APKS / ZIP importer: manifest parsing, split scanning, dual-ABI extraction, per-ABI validation | `inspect(archive)`, `extract(archive, dest_root=None, dest_dir=None)` |
-| `core/memdump.py` | Live-process dumper (`ReadProcessMemory`, module + VMA ELF32/ELF64 image scan, metadata-header scan, flat image patch) plus `FileMemory` replay and selftest | `python -m core.memdump processes\|dump\|selftest` |
+| `core/memdump.py` | Live-process dumper (`ReadProcessMemory`, module + VMA ELF32/ELF64 image scan with writable-PT_LOAD verification rejecting duplicate `r--p` mmaps, lenient zero-magic metadata header probe + patch, flat image patch, CODM/libunity sonames) plus `FileMemory` replay and selftest | `python -m core.memdump processes\|dump\|selftest` |
 | `core/adb.py` | ADB client wrapper: binary discovery (PATH, `ADB_PATH`, SDK, emulator folders), `devices -l` parsing, connect probes, `shell` / `exec-out` / `pull` / `install` / `install-multiple`, `INSTALL_FAILED_*` hints, structured `AdbError` | `Adb(path)`, `find_adb`, `adb_candidates`, `parse_devices`, `parse_install_output` |
-| `core/emulator.py` | Emulator attach / install / runtime dump: profiles + 32 endpoint discovery, host launcher detection + auto-start (`emulator_programs`, `find_emulator`, `start_emulator`, `ensure_device`), AXML + bundle manifests, ABI/density split selection, `AdbProcessMemory`, `EmulatorSession`, `install_bundle`, `launch_app`, `dump_runtime`, selftest, CLI | `python -m core.emulator programs\|doctor\|start\|devices\|info\|install\|launch\|dump\|selftest` |
+| `core/emulator.py` | Emulator attach / install / runtime dump: profiles + 32 endpoint discovery, host launcher detection + auto-start (`emulator_programs`, `find_emulator`, `start_emulator`, `ensure_device`), AXML + bundle manifests, ABI/density split selection, `AdbProcessMemory` (direct `dd` + gzip bulk-read fast path, metadata fd scan), `EmulatorSession`, `install_bundle`, `launch_app`, `dump_runtime`, selftest, CLI | `python -m core.emulator programs\|doctor\|start\|devices\|info\|install\|launch\|dump\|selftest` |
 | `core/ida_bridge.py` | Optional IDA bridge: loads `ida/ida_export.json`, compares probe qwords/bytes and target RVAs, checks InitBase chain tokens, subprocess MCP pull | `python -m core.ida_bridge status\|summary\|pull\|crosscheck` |
 | `tools/build_offsets.py` | Builds the full generic metadata-driven `Offsets.hpp` for every target, MAX reference pair included (BASE constants, InitBase chain when derived, per-type field constants); legacy `rewrite()`/`build()` keep the canonical 401-label template rewrite for unit tests | `rewrite()`, `build(out_path)`, `generic_build(ic, out_path, label)`, `build_for(ic, out_path)` |
 | `tools/labels.py` | Parses the 401 `constexpr` rows of the canonical template (line, type, name, value, comment, section) | `load(path)` |
+| `tools/derive_runtime.py` | Runtime offset derivation: structural IL2CPP pair drives `runtime_offsets` + `static_cross_check`; offline static pair, live ADB image/metadata dump + readiness gates, or `ReplayMem` saved-dump replay; compares against `runtime_*/runtime_offsets.json` | `python tools/derive_runtime.py --target {ffmax,ffn,codm,all} [--offline / --pid PID / --reuse-dump]` |
 
 ## Data flows
 
@@ -123,6 +124,18 @@ flowchart LR
     META --> SO["libil2cpp_(0xBASE).so<br/>flat patched: p_offset = p_vaddr,<br/>p_filesz = p_memsz, SHT zeroed"]
     META --> MD["global-metadata_vVER_(0xBASE).dat"]
     SO --> RE["reload through core.elf<br/>(load_bias auto-detected)"]
+```
+
+### Runtime derivation (`tools/derive_runtime.py`)
+
+```mermaid
+flowchart LR
+    ST["static pair<br/>libil2cpp.so / libunity.so + metadata"] --> D
+    LIVE["ADB attach (`AdbProcessMemory`)<br/>maps + /proc/pid/mem"] --> DUMP["outputs_runtime/slug/dumps/<br/>flat image + patched metadata + maps/heap pages"] --> D
+    LIVE -. "--pull-static" .-> ST2["dumps/static/ ELF<br/>(pulled from maps)"] --> D
+    DUMP --> RE["--reuse-dump ReplayMem"] --> D
+    D["derive_classic / derive_codm<br/>core.finders + core.il2cpp"] --> OUT["runtime_derived.json<br/>RUNTIME_OFFSETS.md"]
+    REF["runtime_*/runtime_offsets.json"] --> CC["cross_check"] --> OUT
 ```
 
 ### IDA bridge

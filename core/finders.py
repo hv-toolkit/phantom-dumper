@@ -507,6 +507,10 @@ def derive_descriptor_chain(ic, max_candidates: int = 4000) -> dict:
         return None
     usages_ptr = e.ptr(MR + 15 * ps)
     usages_count = e.u32(MR + 14 * ps)
+    if usages_ptr:
+        # On a memory dump every relocated pointer is an absolute VA; the slot
+        # RVAs below are image-relative, so normalize before comparing.
+        usages_ptr = e._norm_vaddr(usages_ptr)
     if not (usages_ptr and e.contains_vaddr(usages_ptr) and usages_count):
         return None
     cap = _capstone()
@@ -563,8 +567,10 @@ def derive_descriptor_chain(ic, max_candidates: int = 4000) -> dict:
                     usage_dest = {}
                     for d in range(usages_count):
                         v = e.ptr(usages_ptr + d * ps)
-                        if v and v not in usage_dest:
-                            usage_dest[v] = d
+                        if v:
+                            v = e._norm_vaddr(v)
+                            if v not in usage_dest:
+                                usage_dest[v] = d
                 dest = usage_dest.get(slot)
                 if dest is None:
                     continue

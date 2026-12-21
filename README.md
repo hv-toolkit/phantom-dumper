@@ -56,7 +56,7 @@
 - 🖥️ **Desktop GUI plus scriptable CLI.** Eleven tkinter tabs share one engine with the `tools/` scripts and `python -m core.*` entry points.
 - 📲 **Emulator attach, auto-start, install and runtime dump.** `core/adb.py` + `core/emulator.py` discover LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Waydroid and AVD instances (32 deduped endpoints, TCP-probed before `adb connect`), auto-start an installed host launcher when no device is online (LDPlayer `dnplayer.exe`, BlueStacks `HD-Player.exe`, MuMu, Nox, MEmu `memuc.exe start -n <vm>` with `MEmu.exe` fallback, Genymotion, Android AVD `emulator.exe -avd <name>`, Waydroid — or an explicit `emulator_exe`), install an APK/XAPK with ABI + density split selection, launch it, and dump `libil2cpp.so` + `global-metadata.dat` from root `/proc/<pid>/mem` (ELF32 + ELF64) or — with no root — from the installed APK splits. Every failure is a structured error with a hint (`adb_missing`, `device_offline`, `emulator_not_installed`, `emulator_timeout`, `root_denied`, `no_matching_abi`, `INSTALL_FAILED_*`, …), never a traceback.
 - 📦 **Zero-setup dependencies.** Missing `capstone==5.0.7` or an ACE AES backend (`cryptography` / `pycryptodome`) is pip-installed on first use through `core/deps.py`; if pip cannot run (offline, PEP 668) the dump still completes with InitBase marked not derived.
-- ✅ **Built-in verification.** A 51-check GUI selftest, 47 offline unit tests, a 31-check emulator selftest, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
+- ✅ **Built-in verification.** A 51-check GUI selftest, 50 offline unit tests, a 33-check emulator selftest, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
 
 ### 📊 At a glance
 
@@ -67,7 +67,7 @@
 | 📦 **Inputs** | `libil2cpp.so` + `global-metadata.dat` · XAPK / APK / APKS / ZIP · ADB-connected emulator / device |
 | 📄 **Outputs** | `dump.cs` · `script.json` · `stringliteral.json` · `il2cpp.h` · `Offsets.hpp` |
 | 🖥️ **Interface** | 11-tab tkinter GUI + CLI (`tools/`, `python -m core.*`) |
-| 🧪 **Tests** | 51-check selftest · 47 offline unit tests · 31-check emulator selftest · locked SHA-256 baselines |
+| 🧪 **Tests** | 51-check selftest · 50 offline unit tests · 33-check emulator selftest · locked SHA-256 baselines |
 | ⚖️ **License** | MIT © 2026 hv-toolkit |
 
 ### 🧠 How it works in one paragraph
@@ -87,7 +87,7 @@
 - [x] Live memory capture (`core.memdump`, Windows + ELF64/ELF32)
 - [x] IDA Pro bridge + cross-check + MCP pull
 - [x] full metadata-driven `Offsets.hpp` builder (every target, MAX included) + locked legacy template
-- [x] 47 unit tests · 51-check selftest · 31-check emulator selftest · locked hash baselines
+- [x] 50 unit tests · 51-check selftest · 33-check emulator selftest · locked hash baselines
 - [x] CI (Windows + Ubuntu) · CodeQL · Dependabot · issue/PR templates
 - [x] Docs, MIT license, citation, security policy, code of conduct
 
@@ -111,9 +111,9 @@ or double-click `run.bat` (`cd /d "%~dp0"` → `python app.py %*`).
 Run the checks:
 
 ```powershell
-python -m unittest discover -s tests -v   # 47 offline unit tests — works on a fresh clone
+python -m unittest discover -s tests -v   # 50 offline unit tests — works on a fresh clone
 python app.py --selftest                  # 51-check GUI + worker selftest (needs the reference input pair)
-python -m core.emulator selftest          # 31-check emulator selftest (runs on in-memory fakes, no adb needed)
+python -m core.emulator selftest          # 33-check emulator selftest (runs on in-memory fakes, no adb needed)
 python -m core.emulator doctor            # live host report: adb candidates, installed launchers, devices
 ```
 
@@ -245,7 +245,7 @@ python -m core.emulator install <bundle> [--launch]               # install APK 
 python -m core.emulator launch <package> [--activity .MainActivity]
 python -m core.emulator dump [--package <pkg>] [--mode auto|memory|installed] [--out <dir>]
                               [--launch] [--wait 20] [--pipeline] [--va-base 0x0]
-python -m core.emulator selftest [--verbose]                      # 31 checks on in-memory fakes, no adb needed
+python -m core.emulator selftest [--verbose]                      # 33 checks on in-memory fakes, no adb needed
 ```
 
 Common flags: `--adb <path>` (override auto-detect), `--serial <serial>` (default: first online device). `info` / `install` / `launch` / `dump` auto-start an installed emulator when no device is online — pass `--no-start` to keep the plain `no_device` / `device_not_found` errors; `--emu-exe <exe>` picks the launcher and `--boot-wait <sec>` (default 90) bounds the wait.
@@ -361,6 +361,19 @@ Small archival evidence packages captured live from running games with Frida 16.
 
 📚 Coordinates, field tables, hashes and capture caveats: [`docs/runtime-capture.md`](docs/runtime-capture.md).
 
+**Runtime offset derivation CLI (`tools/derive_runtime.py`).** Re-derives the same
+coordinates from a static `<libil2cpp|libunity>.so` + metadata pair (`--offline`),
+from a running app over ADB (`--pid` after reaching the title/lobby screen, with
+`--pull-static` to pull the on-device ELF as the structural static pair), or from
+a saved `outputs_runtime/<slug>/dumps/` replay (`--reuse-dump`). Writes
+`outputs_runtime/<slug>/runtime_derived.json` (`phantom-dumper/runtime-derived/v1`)
+and `RUNTIME_OFFSETS.md`; live/reuse runs also keep `dumps/` (`dump_meta.json`,
+`maps.json`, `heap_pages.json`, dumped flat image + metadata), and `--pull-static`
+keeps `static/`. Exit status is non-zero when the reference cross-check reports
+mismatches. The `outputs_runtime/` tree is gitignored (`/outputs_*/`). See
+[`docs/usage.md`](docs/usage.md#runtime-derive) and
+[`docs/verification.md`](docs/verification.md#runtime-derive-verification).
+
 ---
 
 <a id="memdump"></a>
@@ -409,11 +422,12 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 | `python tools/probe.py` | CR/MR discovery probe on `input/` |
 | `python -m core.xapk info <archive>` / `extract <archive> [dest]` | Inspect / extract an XAPK, APK, APKS or ZIP |
 | `python -m core.memdump processes` / `dump <pid> <outdir>` / `selftest` | Live attach and file-backed replay |
-| `python -m core.emulator programs` / `doctor` / `start` / `devices` / `info` / `install <bundle>` / `launch <pkg>` / `dump` / `selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump (memory or installed splits), 31-check selftest |
+| `python -m core.emulator programs` / `doctor` / `start` / `devices` / `info` / `install <bundle>` / `launch <pkg>` / `dump` / `selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump (memory or installed splits), 33-check selftest |
+| `python tools/derive_runtime.py --target {ffmax,ffn,codm,all} [--offline / --pid PID [--pull-static] / --reuse-dump]` | Runtime offset derivation + reference cross-check; writes `outputs_runtime/<slug>/runtime_derived.json` + `RUNTIME_OFFSETS.md` |
 | `python -m core.ida_bridge status` / `summary` / `pull` / `crosscheck` | IDA export bridge |
 | `python tools/ida_export.py` (inside IDA) | Export functions/probes/pseudocode to `ida/` |
 | `python tools/ida_http.py` | Minimal Streamable-HTTP MCP client used by the pull path |
-| `python -m unittest discover -s tests -v` | 47 offline unit tests |
+| `python -m unittest discover -s tests -v` | 50 offline unit tests |
 
 ---
 
@@ -424,8 +438,11 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 | Gate | Result (2026-12-21) |
 |------|------------------------------|
 | `python app.py --selftest` | **PASS — 51 checks** (tabs, header, cards, ABI switching, synthetic dual-ABI XAPK import, AOB, InitBase derive, Emulator tab widgets, missing-adb error hint without traceback, install-without-bundle clean error, Start Emulator missing-exe error hint + start UI render, settings restored) |
-| `python -m unittest discover -s tests -v` | **47 tests OK** (template lock, 401 labels, offsets build hash, row semantics, generic `Offsets.hpp` builder incl. struct-relative value-type offsets + conventions block, `build_for()` generic path on the reference target, v23 stock/compact parser, field-offset precedence, IDA manifest, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, deps bootstrap, emulator endpoints/discovery/attach errors/root modes/maps/ABI+splits/AXML/install/launch/runtime dump/ELF32 memdump, host launcher discovery + spawn/wait/error paths + attach auto-start, MEmu `memuc` VM list + hand-off wait, settings example ↔ defaults, repo hygiene) |
-| `python -m core.emulator selftest` | **31/31 checks passed** (endpoint table, discovery + connect, attach + info + root, install + launch, runtime dump memory ELF32, auto→installed ELF64 fallback, structured install failure, launcher find/start/not-installed/missing-exe/early-exit/timeout, ensure_device, attach auto-start + no-install fallback, `memuc listvms` parse, hand-off wait past grace) |
+| `python -m unittest discover -s tests -v` | **50 tests OK** (template lock, 401 labels, offsets build hash, row semantics, generic `Offsets.hpp` builder incl. struct-relative value-type offsets + conventions block, `build_for()` generic path on the reference target, v23 stock/compact parser, field-offset precedence, IDA manifest, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, deps bootstrap, emulator endpoints/discovery/attach errors/root modes/maps/ABI+splits/AXML/install/launch/runtime dump/ELF32 memdump, host launcher discovery + spawn/wait/error paths + attach auto-start, MEmu `memuc` VM list + hand-off wait, metadata zero-magic header + patch, duplicate `r--p` mmap rejection, bulk-read fast path + fallback, settings example ↔ defaults, repo hygiene) |
+| `python -m core.emulator selftest` | **33/33 checks passed** (endpoint table, discovery + connect, attach + info + root, install + launch, runtime dump memory ELF32, duplicate `r--p` mmap rejection + zero-magic `/dev/zero` metadata + bulk reads, bulk-read failure → direct `dd` fallback, auto→installed ELF64 fallback, structured install failure, launcher find/start/not-installed/missing-exe/early-exit/timeout, ensure_device, attach auto-start + no-install fallback, `memuc listvms` parse, hand-off wait past grace) |
+| `python tools/derive_runtime.py --target all --offline --out <tmp>` | Offline static-pair derivation: FFN `same_build=True, all_match=True` (425 checked / 55 skipped); CODM `same_build=True, all_match=True` (694 checked / 191 skipped); FFMAX repo `input/` pair is a different build (expected `same_build=False`, 88 mismatches) |
+| `python tools/derive_runtime.py --target ffn --pid 3430 --settle 240` / `--target ffmax --pid 17872 --pull-static --settle 240` | Live capture + structural pair cross-check: FFN `mode=live, same_build=True, all_match=True` (427/53/0); FFMAX `mode=live, same_build=True, all_match=True` (364/52/0) |
+| `python tools/derive_runtime.py --target ffn --reuse-dump` / `--target ffmax --reuse-dump` | Saved-dump replay without a device: both `mode=reuse-dump, same_build=True, all_match=True` (427/53/0 and 364/52/0) |
 | `python -m core.emulator doctor` | Live host report: adb candidates, installed emulator launchers, devices (no fakes) |
 | `python tools/verify_offsets.py` | `bytes=30422272 lines=346433 CRLF=346433 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | `python tools/verify_json.py` | `script.json` 341,437 entries; address multiset matches `dump.cs` RVAs; `VA = RVA + 0xA80AC000`; RVA→offset mapping clean |
@@ -469,6 +486,7 @@ phantom-dumper/
 │   ├── build_offsets.py      full generic Offsets.hpp builder for every target (legacy template rewrite)
 │   ├── labels.py             canonical template label parser
 │   ├── gen_static.py         full static pipeline CLI
+│   ├── derive_runtime.py     runtime offset derivation CLI (offline static pair / live ADB capture / saved-dump replay)
 │   ├── probe.py              CR/MR discovery probe
 │   ├── verify_offsets.py     Offsets.hpp structural + locked size/counts/SHA-256 verifier
 │   ├── verify_output.py      dump.cs structural verifier
@@ -477,7 +495,7 @@ phantom-dumper/
 │   ├── ida_http.py           Streamable-HTTP MCP client
 │   ├── templates/Offsets.hpp locked 47,736 B canonical template (401 labels, CRLF; legacy unit-test fixture)
 │   └── ref/                  vendored Perfare/Il2CppDumper C# references (MIT) + LICENSE
-├── tests/test_repo.py        47 offline unit tests (no large inputs)
+├── tests/test_repo.py        50 offline unit tests (no large inputs)
 ├── ida/                      ida_export.json + ida_export.txt (tracked); functions.tsv (ignored)
 ├── runtime_codm_1.0.60/      CODM live capture package
 ├── runtime_ffmax_2.136.1/    FFMAX 2.136.1 live capture package

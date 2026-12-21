@@ -1436,6 +1436,108 @@ class EmulatorTests(unittest.TestCase):
         self.assertTrue(memdump.is_elf(elf[:64]))
         self.assertFalse(memdump.is_elf64(elf[:64]))
 
+    # ---------------------------------------------------------------- memdump hardening
+    def test_metadata_header_lenient_and_magic_patch(self):
+        md = bytearray(emulator._make_metadata(31))
+        struct.pack_into("<I", md, 0, 0)
+        hdr = bytes(md[:memdump.MD_HDR_LEN])
+        self.assertIsNone(memdump.parse_metadata_header(hdr))
+        self.assertEqual(memdump.parse_metadata_header(hdr, allow_zero_magic=True),
+                         (31, 0x110100))
+        pad = ((len(md) + 0xFFF) & ~0xFFF) - len(md)
+        blob = bytes(md) + b"\x00" * pad
+
+        class Mem:
+            def regions(self):
+                return [{"base": 0x50000000, "size": len(blob), "perms": "rw-s",
+                         "path": "/dev/zero"}]
+
+            def read(self, addr, size):
+                off = addr - 0x50000000
+                return blob[off:off + size]
+
+            def read_filled(self, addr, size):
+                raw = self.read(addr, size)
+                return raw + b"\x00" * (size - len(raw)), max(0, size - len(raw))
+
+        mem = Mem()
+        hits = memdump.scan_metadata_starts(mem)
+        self.assertEqual(len(hits), 1)
+        self.assertEqual((hits[0]["addr"], hits[0]["version"], hits[0]["size"],
+                          hits[0]["magic_zero"]), (0x50000000, 31, 0x110100, True))
+        self.assertEqual(memdump.scan_metadata_starts(mem, expected_size=0x110100)[0]["addr"],
+                         0x50000000)
+        self.assertEqual(memdump.scan_metadata_starts(mem, expected_size=123), [])
+        with tempfile.TemporaryDirectory(prefix="phantom_md_patch_") as tmp:
+            out = os.path.join(tmp, "global-metadata.dat")
+            res = memdump.dump_metadata(mem, 0x50000000, 0x110100, 31, out)
+            self.assertTrue(res["magic_patched"])
+            with open(out, "rb") as fh:
+                raw = fh.read()
+            self.assertEqual(raw, emulator._make_metadata(31))
+            self.assertEqual(res["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(memdump.so_name(0x1234), "libil2cpp_(0x1234).so")
+        self.assertEqual(memdump.so_name(0x1234, "libunity.so"), "libunity_(0x1234).so")
+
+    def test_find_elf_image_rejects_duplicate_mmap(self):
+        elf = bytearray(emulator._make_elf64(span=0x120000))
+        struct.pack_into("<H", elf, 56, 3)
+        struct.pack_into("<IIQQQQQQ", elf, 176, 1, 6, 0x100000, 0x100000,
+                         0x100000, 0x1000, 0x20000, 0x1000)
+        so = "/data/app/x/lib/arm64/libil2cpp.so"
+
+        class Mem:
+            def modules(self):
+                return [{"name": "libil2cpp.so", "base": 0x80000000, "size": 0x120000}]
+
+            def maps(self):
+                return [
+                    {"start": 0x80000000, "end": 0x80120000, "perms": "r--p", "offset": 0,
+                     "path": so},
+                    {"start": 0xE0000000, "end": 0xE0100000, "perms": "r-xp", "offset": 0,
+                     "path": so},
+                    {"start": 0xE0100000, "end": 0xE0120000, "perms": "rw-p", "offset": 0,
+                     "path": so},
+                ]
+
+            def regions(self):
+                return [{"base": 0x80000000, "size": 0x120000, "perms": "r--p", "path": ""}]
+
+            def read(self, addr, size):
+                if 0x80000000 <= addr < 0x80000000 + len(elf):
+                    off = addr - 0x80000000
+                    return bytes(elf[off:off + size])
+                if 0xE0000000 <= addr < 0xE0100000:
+                    off = addr - 0xE0000000
+                    return bytes(elf[off:off + size])
+                return b""
+
+        img = memdump.find_elf_image(Mem())
+        self.assertEqual(img["base"], 0xE0000000)
+        self.assertEqual(img["soname"], "libil2cpp.so")
+
+    def test_bulk_read_fast_path_and_fallback(self):
+        mem = emulator._fake_process_memory()
+        fake = emulator._FakeAdb(mem=mem, root="adb")
+        amem = emulator.AdbProcessMemory(fake, "127.0.0.1:5555", fake.pid, root_mode="adb")
+        skip = 0xE0000000 // amem.PAGE
+        npages = 256  # 1 MB -> bulk threshold
+        got = amem._read_pages(skip, npages)
+        want = mem.read_pages(amem.PAGE, skip, npages)
+        self.assertEqual(got, want)
+        self.assertEqual((fake.bulk_reads, fake.direct_reads), (1, 0))
+        self.assertEqual(fake._remote_files, {})
+        fake.fail_bulk = True
+        got2 = amem._read_pages(skip, npages)
+        self.assertEqual(got2, want)
+        self.assertEqual(fake.bulk_reads, 1)
+        self.assertGreaterEqual(fake.direct_reads, 1)
+        fake3 = emulator._FakeAdb(mem=mem, root="adb")
+        amem3 = emulator.AdbProcessMemory(fake3, "127.0.0.1:5555", fake3.pid, root_mode="adb")
+        got3 = amem3._read_pages(skip, 16)
+        self.assertEqual(got3, mem.read_pages(amem3.PAGE, skip, 16))
+        self.assertEqual((fake3.bulk_reads, fake3.direct_reads), (0, 1))
+
 
 class RepoHygieneTests(unittest.TestCase):
     def test_source_files_have_no_machine_specific_roots(self):

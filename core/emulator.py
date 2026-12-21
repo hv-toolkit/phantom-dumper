@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import gzip
 import io
 import json
 import os
@@ -1087,10 +1088,19 @@ def _wrap_root(command: str, mode: str) -> str:
 class AdbProcessMemory:
     """Process memory view over ADB: /proc/<pid>/maps for the layout and
     /proc/<pid>/mem read through `adb exec-out dd` (binary safe, no PTY).
-    `root_mode` is 'adb' (adbd already root) or 'su' (commands wrapped in su -c)."""
+    `root_mode` is 'adb' (adbd already root) or 'su' (commands wrapped in su -c).
+    Reads of at least `bulk_threshold` bytes use on-device dd + gzip -1 + `adb
+    pull` (exec-out dd runs ~0.8 MB/s, pull runs ~9 MB/s) and fall back to
+    direct exec-out dd on any failure."""
     scan_step = 16 << 20
+    bulk_threshold = 1 << 20
+    bulk_step = 64 << 20
+    dump_chunk = 64 << 20
     PAGE = 4096
     DD_RE = re.compile(r"dd if=/proc/\d+/mem bs=(\d+) skip=(\d+) count=(\d+)")
+    BULK_RE = re.compile(
+        r"dd if=/proc/\d+/mem bs=(\d+) skip=(\d+) count=(\d+) of=(\S+) 2>/dev/null; "
+        r"gzip -1 -c \S+ > (\S+) 2>/dev/null; rm -f \S+; wc -c < \S+")
 
     def __init__(self, adb, serial: str, pid: int, root_mode: str = "adb", log=None):
         self.adb = adb
@@ -1150,7 +1160,7 @@ class AdbProcessMemory:
             self._ranges = [(a, b) for a, b in merged]
         return self._ranges
 
-    def _read_pages(self, page_start: int, npages: int) -> bytes:
+    def _read_pages_direct(self, page_start: int, npages: int) -> bytes:
         """dd `npages` pages of /proc/<pid>/mem starting at page index `page_start`."""
         out = bytearray()
         max_pages = max(1, self.scan_step // self.PAGE)
@@ -1168,6 +1178,108 @@ class AdbProcessMemory:
             out += data[:want]
             done += n
         return bytes(out)
+
+    def _bulk_chunk(self, page_start: int, npages: int):
+        """On-device dd -> gzip -1 -> wc -c, `adb pull` the .gz, decompress
+        locally. Returns the decompressed bytes (possibly short at an
+        unreadable page) or None on any operational failure."""
+        want = npages * self.PAGE
+        token = "pd_%d_%d_%d_%d" % (self.pid, page_start, npages,
+                                    int(time.time() * 1000) & 0xFFFFFF)
+        remote_bin = "/data/local/tmp/%s.bin" % token
+        remote_gz = "/data/local/tmp/%s.gz" % token
+        local_gz = None
+        try:
+            cmd = ("dd if=/proc/%d/mem bs=%d skip=%d count=%d of=%s 2>/dev/null; "
+                   "gzip -1 -c %s > %s 2>/dev/null; rm -f %s; wc -c < %s" % (
+                       self.pid, self.PAGE, page_start, npages, remote_bin,
+                       remote_bin, remote_gz, remote_bin, remote_gz))
+            rc, out, err = self._exec(cmd, timeout=max(180, int(want / (1 << 20)) + 120))
+            txt = out.decode("ascii", "replace").strip().split()
+            if rc != 0 or not txt:
+                return None
+            try:
+                gz_size = int(txt[-1])
+            except ValueError:
+                return None
+            if gz_size <= 0:
+                return None
+            fd, local_gz = tempfile.mkstemp(prefix="phantom_bulk_", suffix=".gz")
+            os.close(fd)
+            self.adb.pull(self.serial, remote_gz, local_gz,
+                          timeout=max(180, int(want / (2 << 20)) + 120))
+            with open(local_gz, "rb") as fh:
+                raw = fh.read()
+            if len(raw) != gz_size:
+                return None
+            data = gzip.decompress(raw)
+            if len(data) > want:
+                data = data[:want]
+            return data
+        except Exception as exc:
+            self.say("[!] bulk read failed (%s) — falling back to direct dd" % exc)
+            return None
+        finally:
+            try:
+                self._exec("rm -f %s %s" % (remote_bin, remote_gz), timeout=15)
+            except Exception:
+                pass
+            if local_gz:
+                try:
+                    os.remove(local_gz)
+                except OSError:
+                    pass
+
+    def _read_pages(self, page_start: int, npages: int) -> bytes:
+        if npages <= 0:
+            return b""
+        want = npages * self.PAGE
+        if want < self.bulk_threshold:
+            return self._read_pages_direct(page_start, npages)
+        out = bytearray()
+        done = 0
+        step_pages = max(1, self.bulk_step // self.PAGE)
+        while done < npages:
+            n = min(step_pages, npages - done)
+            chunk = self._bulk_chunk(page_start + done, n)
+            if chunk is None:
+                out += self._read_pages_direct(page_start + done, npages - done)
+                done = npages
+                break
+            if len(chunk) < n * self.PAGE:
+                out += chunk
+                out += b"\x00" * (n * self.PAGE - len(chunk))
+                done = npages
+                break
+            out += chunk
+            done += n
+        return bytes(out)
+
+    def metadata_file_sizes(self) -> list[tuple[str, int]]:
+        """(path, size) for metadata-like files open in /proc/<pid>/fd. Used
+        as the expected size for a decrypted in-memory metadata buffer."""
+        rc, out, err = self._exec("ls -l /proc/%d/fd 2>/dev/null" % self.pid, timeout=30)
+        if rc != 0 or not out:
+            return []
+        paths = []
+        for ln in out.decode("utf-8", "replace").splitlines():
+            if "->" not in ln:
+                continue
+            path = _clean_map_path(ln.split("->", 1)[1])
+            low = path.lower()
+            if "global-metadata" not in low and "/metadata" not in low:
+                continue
+            if path not in paths:
+                paths.append(path)
+        res = []
+        for path in paths[:4]:
+            rc2, out2, _ = self._exec("wc -c < %s" % shlex.quote(path), timeout=20)
+            if rc2 != 0:
+                continue
+            txt = out2.decode("ascii", "replace").strip().split()
+            if txt and txt[0].isdigit():
+                res.append((path, int(txt[0])))
+        return res
 
     def _read_range(self, addr: int, size: int) -> bytes:
         if size <= 0:
@@ -1240,13 +1352,98 @@ class _RegionView:
         return self.mem.read(addr, size)
 
 
+_MD_SKIP_PREFIXES = ("/system", "/vendor", "/apex", "/product", "/odm", "/proc", "/sys",
+                     "/memfd:", "/data/misc")
+_MD_SKIP_SUFFIXES = (".so", ".oat", ".vdex", ".art", ".odex", ".apk")
+
+
+def _metadata_regions_from_maps(mem) -> list[dict]:
+    """Readable mappings that can hold global-metadata.dat: file-backed paths
+    (including `/dev/zero (deleted)` shared buffers) plus anonymous regions.
+    Built from raw `maps()` rows because `maps_to_regions` drops `/dev`."""
+    try:
+        rows = mem.maps()
+    except Exception:
+        rows = []
+    if rows:
+        out = []
+        for r in rows:
+            if "r" not in (r.get("perms") or ""):
+                continue
+            p = _clean_map_path(r.get("path") or "")
+            low = p.lower()
+            if p.startswith("/"):
+                if any(low.startswith(pre) for pre in _MD_SKIP_PREFIXES):
+                    continue
+                if any(low.endswith(sfx) for sfx in _MD_SKIP_SUFFIXES):
+                    continue
+            elif p:
+                p = ""   # [heap] / [anon:...] / [stack] count as anonymous
+            out.append({"base": int(r["start"]), "size": int(r["end"]) - int(r["start"]),
+                        "perms": r.get("perms") or "", "path": p})
+        return out
+    return [dict(r) for r in mem.regions()]
+
+
 def _find_metadata_memory(mem, log=None):
-    """Scan file-backed regions first (base.apk / extracted metadata mmap),
-    then anonymous regions. Returns the largest metadata header hit or None."""
+    """Locate global-metadata.dat in process memory:
+      1. named mappings whose path contains 'metadata' (lenient start probe,
+         then a magic scan of that region);
+      2. on-device metadata file sizes from /proc/<pid>/fd matched against a
+         lenient header probe (decrypted buffers whose size equals the file);
+      3. lenient start probe over all candidate regions (named metadata,
+         /dev/zero or shared, writable, other);
+      4. magic scan of file-backed then anonymous regions.
+    Returns the largest hit or None."""
     say = log or (lambda *a: None)
-    regs = list(mem.regions())
-    file_backed = [r for r in regs if (r.get("path") or "").startswith("/")]
-    anon = [r for r in regs if not (r.get("path") or "").startswith("/")]
+    regs = _metadata_regions_from_maps(mem)
+
+    def named(rs):
+        return [r for r in rs if "metadata" in (r.get("path") or "").lower()]
+
+    named_regs = named(regs)
+    if named_regs:
+        say("[*] Metadata scan: %d named metadata mapping(s)" % len(named_regs))
+        view = _RegionView(mem, named_regs)
+        hits = memdump.scan_metadata_starts(view, say)
+        if hits:
+            return hits[0]
+        hits = memdump.scan_metadata(view, say)
+        if hits:
+            return hits[0]
+
+    sizes_fn = getattr(mem, "metadata_file_sizes", None)
+    if callable(sizes_fn):
+        try:
+            fds = sizes_fn()
+        except Exception:
+            fds = []
+        for path, fsize in fds:
+            say("[*] Metadata fd: %s (%d bytes)" % (path, fsize))
+            hits = memdump.scan_metadata_starts(_RegionView(mem, regs), say,
+                                                expected_size=fsize)
+            if hits:
+                return hits[0]
+
+    def rank(r):
+        p = (r.get("path") or "").lower()
+        perms = r.get("perms") or ""
+        if "metadata" in p:
+            return 0
+        if p == "/dev/zero" or "s" in perms:
+            return 1
+        if "w" in perms:
+            return 2
+        return 3
+
+    ordered = sorted(regs, key=rank)
+    if ordered:
+        say("[*] Metadata start probe: %d candidate region(s)" % len(ordered))
+        hits = memdump.scan_metadata_starts(_RegionView(mem, ordered), say)
+        if hits:
+            return hits[0]
+    file_backed = [r for r in ordered if (r.get("path") or "").startswith("/")]
+    anon = [r for r in ordered if not (r.get("path") or "").startswith("/")]
     for label, group in (("file-backed", file_backed), ("anonymous", anon)):
         if not group:
             continue
@@ -1645,7 +1842,7 @@ def _dump_memory(session, package: str, pid, outdir: str, log=None) -> dict:
                                  "screen and retry, or use dump mode 'installed' (reads the installed "
                                  "APK splits, no memory scan).")
     base = img["base"]
-    so_path = os.path.join(outdir, memdump.so_name(base))
+    so_path = os.path.join(outdir, memdump.so_name(base, img.get("soname") or "libil2cpp.so"))
     md_path = os.path.join(outdir, memdump.md_name(base, md["version"]))
     so = memdump.dump_elf_image(mem, base, img["span"], so_path, say)
     dat = memdump.dump_metadata(mem, md["addr"], md["size"], md["version"], md_path, say)
@@ -1988,6 +2185,10 @@ class _FakeAdb:
         self.launched: list[str] = []
         self.installs: list[dict] = []
         self.calls: list[list] = []
+        self._remote_files: dict[str, bytes] = {}
+        self.bulk_reads = 0
+        self.direct_reads = 0
+        self.fail_bulk = False
         self.props = {
             "ro.product.model": "Fake Phone",
             "ro.product.manufacturer": "Phantom",
@@ -2084,10 +2285,28 @@ class _FakeAdb:
             if not self._running or pid != self.pid:
                 return 1, b"", "No such file or directory"
             return 0, (self.package + "\x00").encode("utf-8"), b""
+        mb = AdbProcessMemory.BULK_RE.match(cmd)
+        if mb:
+            if self.fail_bulk:
+                return 1, b"", "dd: /proc/%d/mem: I/O error" % self.pid
+            if self.mem is None:
+                return 1, b"", "dd: /proc/%d/mem: Permission denied" % self.pid
+            self.bulk_reads += 1
+            bs, skip, count = int(mb.group(1)), int(mb.group(2)), int(mb.group(3))
+            gz_path = mb.group(5)
+            data = self.mem.read_pages(bs, skip, count)
+            gz = gzip.compress(data, compresslevel=1)
+            self._remote_files[gz_path] = gz
+            return 0, ("%d\n" % len(gz)).encode("ascii"), b""
+        if cmd.startswith("rm -f "):
+            for p in cmd.split()[2:]:
+                self._remote_files.pop(p, None)
+            return 0, b"", b""
         m = AdbProcessMemory.DD_RE.match(cmd)
         if m:
             if self.mem is None:
                 return 1, b"", "dd: /proc/%d/mem: Permission denied" % self.pid
+            self.direct_reads += 1
             bs, skip, count = int(m.group(1)), int(m.group(2)), int(m.group(3))
             return 0, self.mem.read_pages(bs, skip, count), b""
         if cmd.startswith("for d in /proc/[0-9]*"):
@@ -2102,6 +2321,8 @@ class _FakeAdb:
             if remote in inst["files"]:
                 data = inst["files"][remote]
                 break
+        if data is None:
+            data = self._remote_files.get(remote)
         if data is None:
             raise AdbError("adb pull %s failed: no such file" % remote, code="pull_failed")
         with open(local, "wb") as fh:
@@ -2290,6 +2511,45 @@ def _selftest(verbose: bool = False) -> int:
               and md_bytes == _make_metadata(29),
               "dump_runtime memory: ELF32 %s, metadata %d bytes" % (
                   os.path.basename(so_p), len(md_bytes)))
+
+        # ---- duplicate r--p mmap + zero-magic /dev/zero metadata + bulk path
+        elf_rw = bytearray(_make_elf64(span=0x120000))
+        struct.pack_into("<H", elf_rw, 56, 3)  # e_phnum = 3
+        struct.pack_into("<IIQQQQQQ", elf_rw, 176, 1, 6, 0x100000, 0x100000,
+                         0x100000, 0x1000, 0x20000, 0x1000)  # writable PT_LOAD
+        mem_dup = _FakeProcMemory()
+        wrong_base, real_base = 0x80000000, 0xE0000000
+        so_map_path = "/data/app/~~abc/com.test.game-xyz/lib/arm64/libil2cpp.so"
+        mem_dup.add(wrong_base, bytes(elf_rw), "r--p", 0, so_map_path)
+        mem_dup.add(real_base, bytes(elf_rw[:0x100000]), "r-xp", 0, so_map_path)
+        mem_dup.add(real_base + 0x100000, b"\x00" * 0x20000, "rw-p", 0, so_map_path)
+        md_zero = bytearray(_make_metadata(29))
+        struct.pack_into("<I", md_zero, 0, 0)
+        md_pad = ((len(md_zero) + 0xFFF) & ~0xFFF) - len(md_zero)
+        mem_dup.add(0x90000000, bytes(md_zero) + b"\x00" * md_pad, "rw-s", 0,
+                    "/dev/zero (deleted)")
+        fake_dup = _FakeAdb(mem=mem_dup)
+        fake_dup.device_list = [dict(fake.device_list[0])]
+        sess_dup = EmulatorSession.attach(serial="127.0.0.1:5555", adb=fake_dup)
+        res_dup = dump_runtime(sess_dup, package="com.test.game",
+                               outdir=os.path.join(tmp, "out_dup"), mode="memory")
+        with open(res_dup["md_path"], "rb") as fh:
+            md_dup = fh.read()
+        check(res_dup["base"] == real_base and res_dup["metadata"]["magic_patched"]
+              and md_dup == _make_metadata(29) and fake_dup.bulk_reads >= 1,
+              "dup r--p mmap rejected -> 0x%X; zero-magic metadata patched; bulk reads=%d" % (
+                  res_dup["base"], fake_dup.bulk_reads))
+
+        # ---- bulk read failure -> direct dd fallback
+        fake_fb = _FakeAdb(mem=_fake_process_memory())
+        fake_fb.fail_bulk = True
+        amem = AdbProcessMemory(fake_fb, "127.0.0.1:5555", fake_fb.pid, root_mode="su")
+        want_pages = 256
+        skip_pages = 0xE0000000 // AdbProcessMemory.PAGE
+        got_fb = amem._read_pages(skip_pages, want_pages)
+        exp_fb = fake_fb.mem.read_pages(AdbProcessMemory.PAGE, skip_pages, want_pages)
+        check(got_fb == exp_fb and fake_fb.bulk_reads == 0 and fake_fb.direct_reads >= 1,
+              "bulk read failure falls back to direct dd (%d pages)" % want_pages)
 
         # ---- runtime dump: auto -> installed fallback (no /proc access)
         fake2 = _FakeAdb(mem=None)
