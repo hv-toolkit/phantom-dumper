@@ -12,6 +12,10 @@
   "process_hints": "HD-Player.exe, LdVBoxHeadless.exe, dnplayer.exe, Nox.exe, NemuHeadless.exe, MEmuHeadless.exe, BlueStacks, HD-Player, Free Fire, FreeFire",
   "ida_export": "ida/ida_export.json",
   "xapk_path": "",
+  "adb_path": "",
+  "emulator_exe": "",
+  "emulator_serial": "",
+  "emulator_package": "",
   "mode": "Universal IL2CPP (auto)",
   "abi": "Auto"
 }

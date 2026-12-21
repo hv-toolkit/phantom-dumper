@@ -27,7 +27,7 @@ if TOOLS not in sys.path:
 
 import build_offsets  # noqa: E402
 import labels  # noqa: E402
-from core import finders, xapk  # noqa: E402
+from core import adb, emulator, finders, memdump, xapk  # noqa: E402
 from core.il2cpp import Il2Cpp  # noqa: E402
 from core.metadata import HDR_FIELDS_V23, SANITY, Metadata  # noqa: E402
 
@@ -639,6 +639,668 @@ class XapkTests(unittest.TestCase):
                 xapk.extract(bad, dest_root=os.path.join(tmp, "out"))
 
 
+class EmulatorTests(unittest.TestCase):
+    SERIAL = "127.0.0.1:5555"
+
+    def _device(self, serial=None, state="device", model="LDPlayer_9"):
+        return {"serial": serial or self.SERIAL, "state": state, "details": {},
+                "model": model, "device": "", "product": "", "transport_id": "1"}
+
+    def _fake_session(self, mem="default", root="su", running=True):
+        if isinstance(mem, str):
+            mem = emulator._fake_process_memory()
+        fake = emulator._FakeAdb(mem=mem, root=root, running=running)
+        fake.device_list = [self._device()]
+        return fake, emulator.EmulatorSession.attach(serial=self.SERIAL, adb=fake)
+
+    def _plain_apk(self, tmp, package="com.test.game", version_name="1.2.3", code=45):
+        path = os.path.join(tmp, "plain.apk")
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("AndroidManifest.xml",
+                        emulator._make_axml(package, version_name, code))
+        return path
+
+    # ---------------------------------------------------------------- module selftest
+    def test_emulator_selftest_passes(self):
+        self.assertEqual(emulator._selftest(verbose=False), 0)
+
+    # ---------------------------------------------------------------- endpoints / discovery
+    def test_endpoint_table_is_deduped_and_ordered(self):
+        cands = emulator.endpoint_candidates()
+        eps = [c["endpoint"] for c in cands]
+        self.assertEqual(len(eps), 32)
+        self.assertEqual(len(set(eps)), 32)
+        self.assertEqual(cands[0], {"endpoint": "127.0.0.1:5555", "profile": "LDPlayer",
+                                    "host": "127.0.0.1", "port": 5555})
+        self.assertEqual({c["profile"] for c in cands},
+                         {"LDPlayer", "BlueStacks", "MuMu", "Nox", "MEmu",
+                          "Genymotion", "Waydroid"})
+        # overlapping ports belong to the first profile that claims them
+        self.assertEqual(emulator.profile_for_endpoint("127.0.0.1:5565"), "LDPlayer")
+        self.assertEqual(emulator.profile_for_endpoint("127.0.0.1:5575"), "BlueStacks")
+        self.assertEqual(emulator.profile_for_endpoint("127.0.0.1:16384"), "MuMu")
+        self.assertEqual(emulator.profile_for_endpoint("127.0.0.1:62025"), "Nox")
+        self.assertEqual(emulator.profile_for_endpoint("127.0.0.1:21513"), "MEmu")
+        self.assertEqual(emulator.profile_for_endpoint("emulator-5554"), "Android AVD")
+        self.assertEqual(emulator.profile_for_endpoint("192.168.240.112:5555"), "Waydroid")
+
+    def test_parse_devices_describe_and_format(self):
+        text = ("* daemon not running; starting now at tcp:5037\n"
+                "* daemon started successfully\n"
+                "List of devices attached\n"
+                "127.0.0.1:5555         device product:LDPlayer model:LDPlayer_9 device:x transport_id:1\n"
+                "emulator-5554          offline\n"
+                "127.0.0.1:7555         unauthorized transport_id:2\n"
+                "\n")
+        devs = adb.parse_devices(text)
+        self.assertEqual([d["serial"] for d in devs],
+                         ["127.0.0.1:5555", "emulator-5554", "127.0.0.1:7555"])
+        d0 = emulator.describe_device(devs[0])
+        self.assertEqual(d0["profile"], "LDPlayer")
+        self.assertEqual(d0["model"], "LDPlayer_9")
+        self.assertIsNone(d0["state_hint"])
+        d1 = emulator.describe_device(devs[1])
+        self.assertEqual(d1["profile"], "Android AVD")
+        self.assertIn("booting", d1["state_hint"])
+        d2 = emulator.describe_device(devs[2])
+        self.assertEqual(d2["profile"], "MuMu")
+        self.assertIn("USB debugging", d2["state_hint"])
+        self.assertEqual(emulator.format_device(d0),
+                         "127.0.0.1:5555 · LDPlayer · device · LDPlayer_9")
+        self.assertEqual(emulator.format_device(devs[1]),
+                         "emulator-5554 · Android AVD · offline")
+
+    def test_discover_probes_tcp_and_connects(self):
+        fake = emulator._FakeAdb(mem=None)
+        fake.device_list = [self._device()]
+        fake.connectable = {"127.0.0.1:5557", "127.0.0.1:62001"}
+        open_ports = {("127.0.0.1", 5555), ("127.0.0.1", 5557), ("127.0.0.1", 62001)}
+        probed = []
+
+        def tcp(host, port):
+            probed.append((host, port))
+            return (host, port) in open_ports
+
+        devs = emulator.discover(fake, probe_tcp=True, tcp_check=tcp)
+        self.assertEqual([d["serial"] for d in devs],
+                         ["127.0.0.1:5555", "127.0.0.1:5557", "127.0.0.1:62001"])
+        self.assertEqual([d["profile"] for d in devs], ["LDPlayer", "LDPlayer", "Nox"])
+        self.assertEqual(len(probed), 31)      # 32 endpoints minus the already-listed 5555
+        self.assertEqual(len(emulator.discover(fake, probe_tcp=False)), 3)
+
+    def test_attach_error_codes(self):
+        fake = emulator._FakeAdb(mem=None)
+        fake.device_list = []
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.EmulatorSession.attach(serial=None, adb=fake)
+        self.assertEqual(ctx.exception.code, "no_device")
+        self.assertIn("emulator", ctx.exception.hint.lower())
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.EmulatorSession.attach(serial=self.SERIAL, adb=fake)
+        self.assertEqual(ctx.exception.code, "device_not_found")
+        fake.device_list = [self._device("emulator-5554", state="offline", model="")]
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.EmulatorSession.attach(serial=None, adb=fake)
+        self.assertEqual(ctx.exception.code, "device_offline")
+        self.assertIn("booting", ctx.exception.hint)
+
+    def test_root_modes_and_denial(self):
+        _, sess_su = self._fake_session(root="su")
+        self.assertEqual(sess_su.ensure_root(), "su")
+        _, sess_adb = self._fake_session(root="adb")
+        self.assertEqual(sess_adb.ensure_root(), "adb")
+        fake, sess_none = self._fake_session(root="none")
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            sess_none.ensure_root()
+        self.assertEqual(ctx.exception.code, "root_denied")
+        self.assertIn("installed", ctx.exception.hint.lower())
+
+    def test_find_adb_missing_has_hint(self):
+        with self.assertRaises(adb.AdbError) as ctx:
+            adb.find_adb("Z:\\no\\such\\dir\\adb.exe")
+        self.assertEqual(ctx.exception.code, "adb_missing")
+        self.assertTrue(ctx.exception.hint)
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "adb.exe")
+            with open(exe, "wb") as fh:
+                fh.write(b"MZ")
+            self.assertEqual(adb.find_adb(exe), os.path.abspath(exe))
+
+    # ---------------------------------------------------------------- maps / props
+    def test_maps_modules_and_regions(self):
+        txt = ("71000000-71020000 r--p 00000000 fd:01 123 /data/app/~~x/com.a-1/base.apk\n"
+               "e0000000-e0120000 r-xp 00000000 fd:01 124 /data/app/~~x/com.a-1/lib/arm/libil2cpp.so (deleted)\n"
+               "e0120000-e0140000 rw-p 00120000 fd:01 124 /data/app/~~x/com.a-1/lib/arm/libil2cpp.so (deleted)\n"
+               "70000000-70010000 r-xp 00000000 fd:00 10 /system/lib/libc.so\n"
+               "80000000-80100000 rw-p 00000000 00:00 0 [heap]\n"
+               "90000000-90111000 rw-p 00000000 00:00 0 [anon:dalvik-main]\n"
+               "a0000000-a0001000 ---p 00000000 00:00 0 \n")
+        rows = emulator.parse_maps(txt)
+        self.assertEqual(len(rows), 7)
+        self.assertEqual(rows[1]["start"], 0xE0000000)
+        self.assertEqual(rows[1]["size"], 0x120000)
+        mods = emulator.maps_to_modules(rows)
+        self.assertEqual([m["name"] for m in mods], ["libc.so", "libil2cpp.so"])
+        il2 = mods[1]
+        self.assertEqual(il2["path"], "/data/app/~~x/com.a-1/lib/arm/libil2cpp.so")
+        self.assertEqual(il2["base"], 0xE0000000)
+        self.assertEqual(il2["size"], 0x140000)
+        regs = emulator.maps_to_regions(rows)
+        self.assertEqual([r["base"] for r in regs], [0x71000000, 0x80000000, 0x90000000])
+        self.assertEqual(regs[1]["path"], "")
+        self.assertEqual(regs[2]["path"], "")
+
+    def test_props_abis_and_native_bridge(self):
+        props = emulator.parse_getprop(
+            "[ro.product.cpu.abi]: [x86_64]\n"
+            "[ro.product.cpu.abilist]: [x86_64,arm64-v8a,armeabi-v7a,armeabi]\n"
+            "[ro.dalvik.vm.native.bridge]: [libndk_translation.so]\n"
+            "[ro.sf.lcd_density]: [320]\n")
+        self.assertEqual(props["ro.sf.lcd_density"], "320")
+        self.assertEqual(emulator.device_abis(props),
+                         ["x86_64", "arm64-v8a", "armeabi-v7a", "armeabi"])
+        self.assertTrue(emulator.has_native_bridge(props))
+        self.assertFalse(emulator.has_native_bridge({"ro.dalvik.vm.native.bridge": "0"}))
+        self.assertFalse(emulator.has_native_bridge({}))
+
+    # ---------------------------------------------------------------- splits
+    def test_classify_split_variants(self):
+        cases = {
+            "base": "base", "base.apk": "base", "config.base": "base",
+            "config.arm64_v8a": "abi", "config.x86": "abi",
+            "split_config.armeabi_v7a": "abi", "base-arm64_v8a": "abi",
+            "base-arm64_v8a.apk": "abi", "config.xhdpi": "density",
+            "base-hdpi": "density", "config.anydpi": "density",
+            "config.xxhdpi": "density", "config.420dpi": "density",
+            "config.en": "other", "config.zh": "other", "feature_pack": "other",
+        }
+        for sid, want in cases.items():
+            self.assertEqual(emulator.classify_split(sid), want, sid)
+
+    def test_select_splits_density_and_fallbacks(self):
+        splits = [{"file": "config.xxhdpi.apk", "id": "config.xxhdpi"},
+                  {"file": "config.mdpi.apk", "id": "config.mdpi"},
+                  {"file": "config.hdpi.apk", "id": "config.hdpi"},
+                  {"file": "config.nodpi.apk", "id": "config.nodpi"},
+                  {"file": "config.arm64_v8a.apk", "id": "config.arm64_v8a"},
+                  {"file": "config.zh.apk", "id": "config.zh"},
+                  {"file": "base.apk", "id": "base"}]
+        ids = [s["id"] for s in emulator.select_splits(splits, ["arm64-v8a"], density=420)]
+        self.assertEqual(ids, ["base", "config.zh", "config.arm64_v8a",
+                               "config.nodpi", "config.xxhdpi"])
+        # no density reported -> target 320 -> hdpi (240) is nearer than xxhdpi (480)
+        ids = [s["id"] for s in emulator.select_splits(splits, ["arm64-v8a"], density=None)]
+        self.assertEqual(ids, ["base", "config.zh", "config.arm64_v8a",
+                               "config.nodpi", "config.hdpi"])
+        # ARM-only bundle on an x86 emulator: only a native bridge makes it installable
+        arm_splits = [s for s in splits if s["id"] in ("base", "config.arm64_v8a")]
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.select_splits(arm_splits, ["x86_64"], native_bridge=False)
+        self.assertEqual(ctx.exception.code, "no_matching_abi")
+        self.assertIn("ARM translation", ctx.exception.hint)
+        ids = [s["id"] for s in emulator.select_splits(arm_splits, ["x86_64"], native_bridge=True)]
+        self.assertEqual(ids, ["base", "config.arm64_v8a"])
+
+    # ---------------------------------------------------------------- AXML / bundle manifests
+    def test_axml_manifest_and_apk_package(self):
+        axml = emulator._make_axml("com.test.game", "1.2.3", 45)
+        info = emulator.parse_axml_manifest(axml)
+        self.assertEqual(info, {"package": "com.test.game", "version_name": "1.2.3",
+                                "version_code": "45", "split": "", "min_sdk": ""})
+        txt = (b'<?xml version="1.0"?><manifest package="com.plain.app" '
+               b'versionName="9.9" versionCode="909"/>')
+        info2 = emulator.parse_axml_manifest(txt)
+        self.assertEqual((info2["package"], info2["version_name"], info2["version_code"]),
+                         ("com.plain.app", "9.9", "909"))
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = os.path.join(tmp, "x.apk")
+            with zipfile.ZipFile(apk, "w") as zf:
+                zf.writestr("AndroidManifest.xml", axml)
+            self.assertEqual(emulator.apk_package(apk)["package"], "com.test.game")
+            bad = os.path.join(tmp, "bad.apk")
+            with open(bad, "wb") as fh:
+                fh.write(b"nope")
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.apk_package(bad)
+            self.assertEqual(ctx.exception.code, "bad_apk")
+            empty = os.path.join(tmp, "empty.apk")
+            with zipfile.ZipFile(empty, "w") as zf:
+                zf.writestr("readme.txt", "x")
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.apk_package(empty)
+            self.assertEqual(ctx.exception.code, "bad_apk")
+
+    def test_read_bundle_manifest_kinds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            xapk_path = emulator._make_fake_xapk(os.path.join(tmp, "g.xapk"))
+            man = emulator.read_bundle_manifest(xapk_path)
+            self.assertEqual((man["kind"], man["package"], man["version_name"],
+                              man["version_code"], man["manifest_file"]),
+                             ("XAPK", "com.test.game", "1.2.3", "45", "manifest.json"))
+            self.assertEqual([s["id"] for s in man["splits"]],
+                             ["base", "config.arm64_v8a", "config.armeabi_v7a", "config.xhdpi"])
+            apkm = os.path.join(tmp, "g.apkm")
+            with zipfile.ZipFile(apkm, "w") as zf:
+                zf.writestr("info.json", json.dumps({
+                    "pname": "com.test.apkm", "versionName": "7.0", "versionCode": "70",
+                    "splits": [{"file": "base.apk"},
+                               {"file": "split_config.arm64_v8a.apk"}]}))
+                zf.writestr("base.apk", b"PK")
+            m2 = emulator.read_bundle_manifest(apkm)
+            self.assertEqual((m2["kind"], m2["package"], m2["version_name"],
+                              m2["manifest_file"]),
+                             ("APKM", "com.test.apkm", "7.0", "info.json"))
+            self.assertEqual([s["id"] for s in m2["splits"]],
+                             ["base", "split_config.arm64_v8a"])
+            apks = os.path.join(tmp, "g.apks")
+            with zipfile.ZipFile(apks, "w") as zf:
+                zf.writestr("splits/base-master.apk", b"PK")
+                zf.writestr("splits/base-arm64_v8a.apk", b"PK")
+                zf.writestr("toc.pb", b"\x00")
+            m3 = emulator.read_bundle_manifest(apks)
+            self.assertEqual(m3["kind"], "APKS")
+            self.assertEqual([s["id"] for s in m3["splits"]], ["base", "base-arm64_v8a"])
+            nomf = os.path.join(tmp, "nomanifest.xapk")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as b:
+                b.writestr("AndroidManifest.xml",
+                           emulator._make_axml("com.nomf.app", "3.1", 31))
+            with zipfile.ZipFile(nomf, "w") as zf:
+                zf.writestr("base.apk", buf.getvalue())
+                zf.writestr("config.arm64_v8a.apk", b"PK")
+            m4 = emulator.read_bundle_manifest(nomf)
+            self.assertEqual((m4["kind"], m4["package"], m4["version_name"],
+                              m4["version_code"], m4["manifest_file"]),
+                             ("XAPK", "com.nomf.app", "3.1", "31", None))
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.read_bundle_manifest(os.path.join(tmp, "missing.xapk"))
+            self.assertEqual(ctx.exception.code, "bundle_missing")
+            broken = os.path.join(tmp, "broken.xapk")
+            with open(broken, "wb") as fh:
+                fh.write(b"not a zip")
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.read_bundle_manifest(broken)
+            self.assertEqual(ctx.exception.code, "bad_bundle")
+
+    # ---------------------------------------------------------------- install / launch
+    def test_install_bundle_selects_splits_and_launches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            xapk_path = emulator._make_fake_xapk(os.path.join(tmp, "g.xapk"))
+            fake, sess = self._fake_session(mem=None)
+            res = emulator.install_bundle(sess, xapk_path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["package"], "com.test.game")
+            self.assertEqual(res["kind"], "XAPK")
+            self.assertEqual([s["id"] for s in res["splits"]],
+                             ["base", "config.arm64_v8a", "config.armeabi_v7a", "config.xhdpi"])
+            self.assertEqual(len(res["files"]), 4)
+            self.assertEqual(fake.installs[-1]["flags"], ["-r", "-d"])
+            lr = emulator.launch_app(sess, "com.test.game")
+            self.assertTrue(lr["ok"])
+            self.assertEqual(fake.launched, ["com.test.game"])
+            lr2 = emulator.launch_app(sess, "com.test.game", activity=".MainActivity")
+            self.assertTrue(lr2["ok"])
+            self.assertEqual(fake.launched[-1], "com.test.game")
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.launch_app(sess, "com.missing.app")
+            self.assertEqual(ctx.exception.code, "launch_failed")
+            self.assertTrue(ctx.exception.hint)
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.launch_app(sess, "  ")
+            self.assertEqual(ctx.exception.code, "no_package")
+
+    def test_install_retries_test_only_with_t_and_surfaces_failures(self):
+        class RetryAdb(emulator._FakeAdb):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                self.attempts = 0
+
+            def _do_install(self, files, flags):
+                self.attempts += 1
+                self.fail_install = "INSTALL_FAILED_TEST_ONLY" if self.attempts == 1 else None
+                return super()._do_install(files, flags)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = self._plain_apk(tmp)
+            fake = RetryAdb(mem=None)
+            fake.device_list = [self._device()]
+            sess = emulator.EmulatorSession.attach(serial=self.SERIAL, adb=fake)
+            res = emulator.install_bundle(sess, plain)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["kind"], "APK")
+            self.assertEqual(fake.attempts, 2)
+            self.assertEqual(fake.installs[0]["flags"], ["-r", "-d"])
+            self.assertEqual(fake.installs[1]["flags"], ["-r", "-d", "-t"])
+
+            fake2 = emulator._FakeAdb(mem=None)
+            fake2.device_list = [self._device()]
+            fake2.fail_install = "INSTALL_FAILED_INSUFFICIENT_STORAGE"
+            sess2 = emulator.EmulatorSession.attach(serial=self.SERIAL, adb=fake2)
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.install_bundle(sess2, plain)
+            self.assertEqual(ctx.exception.code, "INSTALL_FAILED_INSUFFICIENT_STORAGE")
+            self.assertIn("storage", ctx.exception.hint.lower())
+
+            fake3, sess3 = self._fake_session(mem=None)
+            fake3.props["ro.dalvik.vm.native.bridge"] = ""
+            fake3.props["ro.product.cpu.abilist"] = "x86_64"
+            fake3.props["ro.product.cpu.abi"] = "x86_64"
+            xapk_path = emulator._make_fake_xapk(os.path.join(tmp, "g.xapk"))
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.install_bundle(sess3, xapk_path)
+            self.assertEqual(ctx.exception.code, "no_matching_abi")
+            self.assertEqual(fake3.installs, [])
+
+    # ---------------------------------------------------------------- runtime dump
+    def test_runtime_dump_memory_elf32_and_installed_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake, sess = self._fake_session()
+            res = emulator.dump_runtime(sess, package="com.test.game",
+                                        outdir=os.path.join(tmp, "mem"), mode="memory")
+            self.assertEqual(res["mode"], "memory")
+            self.assertEqual(res["root"], "su")
+            self.assertEqual(res["pid"], fake.pid)
+            self.assertEqual(res["soname"], "libil2cpp.so")
+            self.assertEqual(res["base"], 0xE0000000)
+            self.assertEqual(res["elf_class"], 32)
+            self.assertEqual(os.path.basename(res["elf_path"]),
+                             "libil2cpp_(0xE0000000).so")
+            with open(res["elf_path"], "rb") as fh:
+                so = fh.read()
+            self.assertEqual(len(so), 0x120000)
+            self.assertEqual(so[:4], b"\x7fELF")
+            self.assertEqual(so[4], 1)
+            self.assertEqual(struct.unpack_from("<H", so, 0x12)[0], 40)
+            self.assertEqual(struct.unpack_from("<I", so, 0x20)[0], 0)   # e_shoff dropped
+            phdr = struct.unpack_from("<IIIIIIII", so, 52)
+            self.assertEqual((phdr[0], phdr[1], phdr[2], phdr[4], phdr[5]),
+                             (1, 0, 0, 0x120000, 0x120000))
+            self.assertEqual(os.path.basename(res["md_path"]),
+                             "global-metadata_v29_(0xE0000000).dat")
+            with open(res["md_path"], "rb") as fh:
+                self.assertEqual(fh.read(), emulator._make_metadata(29))
+            self.assertEqual(res["metadata"]["version"], 29)
+
+            # auto -> installed fallback when /proc is unreadable (no root)
+            xapk_path = emulator._make_fake_xapk(os.path.join(tmp, "g.xapk"))
+            emulator.install_bundle(sess, xapk_path)
+            fake2, sess2 = self._fake_session(mem=None)
+            fake2.installed = fake.installed
+            res2 = emulator.dump_runtime(sess2, package="com.test.game",
+                                         outdir=os.path.join(tmp, "inst"), mode="auto")
+            self.assertEqual(res2["mode"], "installed")
+            self.assertEqual(res2["package"], "com.test.game")
+            self.assertEqual(len(res2["split_paths"]), 4)
+            with open(res2["elf_path"], "rb") as fh:
+                so2 = fh.read()
+            self.assertEqual((so2[:4], so2[4]), (b"\x7fELF", 2))     # arm64-v8a preferred
+            with open(res2["md_path"], "rb") as fh:
+                self.assertEqual(fh.read(), emulator._make_metadata(29))
+            self.assertEqual(res2["metadata"]["version"], 29)
+            self.assertEqual(res2["warnings"], [])
+
+            # memory-only mode must not silently fall back
+            with self.assertRaises(emulator.EmulatorError):
+                emulator.dump_runtime(sess2, package="com.test.game",
+                                      outdir=os.path.join(tmp, "m2"), mode="memory")
+
+    def test_runtime_dump_error_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, sess = self._fake_session(mem=None)
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.dump_runtime(sess, package="com.test.game", outdir=tmp, mode="bogus")
+            self.assertEqual(ctx.exception.code, "bad_mode")
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.dump_runtime(sess, package="com.not.installed", outdir=tmp,
+                                      mode="installed")
+            self.assertEqual(ctx.exception.code, "not_installed")
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.dump_runtime(sess, package="", outdir=tmp, mode="installed")
+            self.assertEqual(ctx.exception.code, "no_package")
+            fake_idle, sess_idle = self._fake_session(mem=None, running=False)
+            with self.assertRaises(emulator.EmulatorError) as ctx:
+                emulator.dump_runtime(sess_idle, package="com.test.game", outdir=tmp,
+                                      mode="memory")
+            self.assertEqual(ctx.exception.code, "not_running")
+
+    # ---------------------------------------------------------------- host launcher
+    def test_emulator_programs_detects_sdk_avd_and_find_picks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            avd_home = os.path.join(tmp, "avd")
+            os.makedirs(avd_home)
+            with open(os.path.join(avd_home, "Test_AVD.ini"), "w", encoding="utf-8") as fh:
+                fh.write("avd.ini.encoding=UTF-8\npath=%s\n" % os.path.join(tmp, "Test_AVD.avd"))
+            sdk = os.path.join(tmp, "sdk")
+            emu_dir = os.path.join(sdk, "emulator")
+            os.makedirs(emu_dir)
+            exe_name = "emulator.exe" if os.name == "nt" else "emulator"
+            exe_path = os.path.join(emu_dir, exe_name)
+            with open(exe_path, "wb") as fh:
+                fh.write(b"MZ")
+            env = {"ANDROID_AVD_HOME": avd_home, "ANDROID_HOME": sdk, "ANDROID_SDK_ROOT": sdk}
+            with mock.patch.dict(os.environ, env):
+                progs = emulator.emulator_programs()
+            avd = [p for p in progs if p["name"] == "Test_AVD"]
+            self.assertTrue(avd, "fake AVD not detected: %r" % [p["name"] for p in progs])
+            self.assertEqual(avd[0]["profile"], "Android AVD")
+            self.assertEqual(avd[0]["args"], ["-avd", "Test_AVD"])
+            self.assertEqual(os.path.normcase(avd[0]["path"]), os.path.normcase(exe_path))
+            self.assertEqual(len({(p["path"], tuple(p["args"])) for p in progs}), len(progs))
+        cands = [
+            {"profile": "BlueStacks", "name": "BlueStacks 5", "path": r"C:\e\HD-Player.exe", "args": []},
+            {"profile": "LDPlayer", "name": "LDPlayer 9", "path": r"C:\e\dnplayer.exe", "args": []},
+            {"profile": "Android AVD", "name": "Pixel_7", "path": r"C:\e\emulator.exe",
+             "args": ["-avd", "Pixel_7"]},
+        ]
+        self.assertEqual(emulator.find_emulator("LDPlayer", cands)["name"], "LDPlayer 9")
+        self.assertEqual(emulator.find_emulator("ldplayer", cands)["name"], "LDPlayer 9")
+        self.assertEqual(emulator.find_emulator("AVD", cands)["name"], "Pixel_7")
+        self.assertEqual(emulator.find_emulator(None, cands)["name"], "BlueStacks 5")
+        self.assertIsNone(emulator.find_emulator("Nox", cands))
+        self.assertIsNone(emulator.find_emulator("LDPlayer", []))
+        self.assertIn("LDPlayer", emulator.format_program(cands[1]))
+
+    def test_start_emulator_spawns_and_waits(self):
+        fake = emulator._FakeAdb(mem=None)
+        cands = [
+            {"profile": "LDPlayer", "name": "LDPlayer 9", "path": r"C:\e\dnplayer.exe", "args": []},
+            {"profile": "Android AVD", "name": "Pixel_7", "path": r"C:\e\emulator.exe",
+             "args": ["-avd", "Pixel_7"]},
+        ]
+        clock = {"t": 50.0}
+        spawned = []
+
+        class LiveProc:
+            pid = 4242
+
+            def poll(self):
+                return None
+
+        def spawn(cmd, cwd=None):
+            spawned.append((cmd, cwd))
+            return LiveProc()
+
+        def tick(dt):
+            clock["t"] += dt
+
+        polls = {"n": 0}
+
+        def lister(cli):
+            polls["n"] += 1
+            if polls["n"] < 3:
+                return []
+            return [emulator.describe_device(self._device())]
+
+        res = emulator.start_emulator(profile="LDPlayer", adb=fake, candidates=cands,
+                                      spawn=spawn, list_fn=lister, sleep_fn=tick,
+                                      clock_fn=lambda: clock["t"], wait_timeout=30, poll=2,
+                                      log=lambda *a: None)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["serial"], self.SERIAL)
+        self.assertEqual(res["pid"], 4242)
+        self.assertEqual(res["profile"], "LDPlayer")
+        self.assertEqual(spawned[0][0], [cands[0]["path"]])
+        self.assertEqual(spawned[0][1], r"C:\e")
+        self.assertEqual(res["seconds"], 4.0)
+        self.assertEqual(polls["n"], 3)
+
+        # AVD candidate carries its -avd argument
+        spawned.clear()
+        res2 = emulator.start_emulator(
+            profile="AVD", adb=fake, candidates=cands, spawn=spawn,
+            list_fn=lambda c: [emulator.describe_device(self._device("emulator-5554"))],
+            sleep_fn=tick, clock_fn=lambda: clock["t"], log=lambda *a: None)
+        self.assertEqual(spawned[0][0], [cands[1]["path"], "-avd", "Pixel_7"])
+        self.assertEqual(res2["serial"], "emulator-5554")
+
+        # explicit exe + extra args override the detected candidate
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "my_emu.exe")
+            with open(exe, "wb") as fh:
+                fh.write(b"MZ")
+            spawned.clear()
+            res3 = emulator.start_emulator(
+                exe=exe, args=["--fast"], adb=fake, candidates=cands, spawn=spawn,
+                list_fn=lambda c: [emulator.describe_device(self._device())],
+                sleep_fn=tick, clock_fn=lambda: clock["t"], log=lambda *a: None)
+            self.assertEqual(spawned[0][0], [os.path.abspath(exe), "--fast"])
+            self.assertEqual(res3["profile"], "Custom")
+
+    def test_start_emulator_errors_and_attach_auto_start(self):
+        fake = emulator._FakeAdb(mem=None)
+        cands = [{"profile": "LDPlayer", "name": "LDPlayer 9", "path": r"C:\e\dnplayer.exe",
+                  "args": []}]
+        clock = {"t": 0.0}
+
+        def tick(dt):
+            clock["t"] += dt
+
+        class LiveProc:
+            pid = 1
+
+            def poll(self):
+                return None
+
+        class DeadProc:
+            pid = 2
+
+            def poll(self):
+                return 3
+
+        kw = dict(adb=fake, candidates=cands, list_fn=lambda c: [], sleep_fn=tick,
+                  clock_fn=lambda: clock["t"], log=lambda *a: None)
+
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.start_emulator(profile="Nox", spawn=lambda c, cwd=None: LiveProc(), **kw)
+        self.assertEqual(ctx.exception.code, "emulator_not_installed")
+        self.assertIn("Nox", str(ctx.exception))
+        self.assertIn("LDPlayer", str(ctx.exception))
+        self.assertTrue(ctx.exception.hint)
+
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.start_emulator(exe=os.path.join(ROOT, "no_such_emulator.exe"),
+                                    spawn=lambda c, cwd=None: LiveProc(), **kw)
+        self.assertEqual(ctx.exception.code, "emulator_not_installed")
+        self.assertTrue(ctx.exception.hint)
+
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.start_emulator(profile="LDPlayer", spawn=lambda c, cwd=None: DeadProc(),
+                                    wait_timeout=30, **kw)
+        self.assertEqual(ctx.exception.code, "emulator_start_failed")
+
+        clock["t"] = 0.0
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.start_emulator(profile="LDPlayer", spawn=lambda c, cwd=None: LiveProc(),
+                                    wait_timeout=5, poll=2, **kw)
+        self.assertEqual(ctx.exception.code, "emulator_timeout")
+        self.assertGreaterEqual(clock["t"], 5)
+
+        # ensure_device(auto_start=False) -> None; attach(auto_start=False) keeps no_device
+        self.assertIsNone(emulator.ensure_device(fake, auto_start=False, list_fn=lambda c: []))
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.EmulatorSession.attach(adb=fake)
+        self.assertEqual(ctx.exception.code, "no_device")
+
+        # attach(auto_start=True): booted launcher -> attached
+        serial = self.SERIAL
+
+        class BootAdb(emulator._FakeAdb):
+            def __init__(self):
+                emulator._FakeAdb.__init__(self, mem=None)
+                self.booted = False
+
+            def devices(self, timeout=20):
+                if not self.booted:
+                    return []
+                return [{"serial": serial, "state": "device", "details": {},
+                         "model": "LDPlayer_9", "device": "", "product": "", "transport_id": "1"}]
+
+        boot = BootAdb()
+
+        def spawn_boot(cmd, cwd=None):
+            boot.booted = True
+            return LiveProc()
+
+        clock3 = {"t": 0.0}
+
+        def tick3(dt):
+            clock3["t"] += dt
+
+        hooks = {"candidates": cands, "spawn": spawn_boot,
+                 "list_fn": lambda c: [emulator.describe_device(d) for d in c.devices()],
+                 "sleep_fn": tick3, "clock_fn": lambda: clock3["t"]}
+        sess = emulator.EmulatorSession.attach(serial=self.SERIAL, adb=boot, auto_start=True,
+                                               start_hooks=hooks, log=lambda *a: None)
+        self.assertTrue(boot.booted)
+        self.assertEqual(sess.serial, self.SERIAL)
+        self.assertEqual(sess.profile(), "LDPlayer")
+
+        # attach(auto_start=True) with nothing installed: hint logged, regular no_device
+        logs = []
+        with self.assertRaises(emulator.EmulatorError) as ctx:
+            emulator.EmulatorSession.attach(adb=emulator._FakeAdb(mem=None), log=logs.append,
+                                            auto_start=True,
+                                            start_hooks={"candidates": [], "list_fn": lambda c: [],
+                                                         "sleep_fn": lambda dt: None})
+        self.assertEqual(ctx.exception.code, "no_device")
+        self.assertTrue(any("no installed emulator" in ln for ln in logs))
+
+    # ---------------------------------------------------------------- memdump ELF32
+    def test_memdump_reads_elf32_header_and_soname(self):
+        class FakeMem:
+            def __init__(self, regions):
+                self._regs = regions
+
+            def modules(self):
+                return []
+
+            def regions(self):
+                return [{"base": b, "size": len(d), "perms": "r-xp", "path": p}
+                        for b, d, p in self._regs]
+
+            def read(self, addr, size):
+                for b, d, _p in self._regs:
+                    if b <= addr < b + len(d):
+                        off = addr - b
+                        return d[off:off + size]
+                return b""
+
+        elf = emulator._make_elf32(soname="libil2cpp.so")
+        mem = FakeMem([(0x10000000, b"\x00" * 0x1000, ""),
+                       (0x20000000, elf, "/data/app/x/lib/arm/libil2cpp.so")])
+        info = memdump.read_elf_info(mem, 0x20000000)
+        self.assertEqual((info["class"], info["ptr_size"], info["machine"]),
+                         (32, 4, 40))
+        self.assertEqual(info["span"], 0x120000)
+        self.assertIsNone(memdump.read_elf64_info(mem, 0x20000000))
+        self.assertEqual(memdump.elf_soname(mem, 0x20000000, info), "libil2cpp.so")
+        img = memdump.find_elf_image(mem)
+        self.assertEqual((img["base"], img["class"], img["soname"], img["machine"]),
+                         (0x20000000, 32, "libil2cpp.so", 40))
+        self.assertTrue(memdump.is_elf(elf[:64]))
+        self.assertFalse(memdump.is_elf64(elf[:64]))
+
+
 class RepoHygieneTests(unittest.TestCase):
     def test_source_files_have_no_machine_specific_roots(self):
         roots = ["C:" + "\\Users\\", "Downloads" + "\\dumps", "91827"]
@@ -662,13 +1324,27 @@ class RepoHygieneTests(unittest.TestCase):
         expected = {
             "elf_path", "md_path", "out_dir", "va_base", "cr", "mr",
             "initbase_rva", "static_class", "initbase", "cr3", "process_hints",
-            "ida_export", "xapk_path", "mode", "abi",
+            "ida_export", "xapk_path", "adb_path", "emulator_exe", "emulator_serial",
+            "emulator_package", "mode", "abi",
         }
         self.assertEqual(set(data.keys()), expected)
         for key in ("elf_path", "md_path", "out_dir", "ida_export"):
             self.assertFalse(os.path.isabs(data[key]), key)
         self.assertEqual(data["mode"], "Universal IL2CPP (auto)")
         self.assertEqual(data["abi"], "Auto")
+        for key in ("adb_path", "emulator_exe", "emulator_serial", "emulator_package"):
+            self.assertEqual(data[key], "", key)
+
+    def test_default_settings_match_example(self):
+        import app as app_mod
+        with open(os.path.join(ROOT, "settings.example.json"), "r", encoding="utf-8") as fh:
+            example = json.load(fh)
+        self.assertEqual(set(app_mod.DEFAULT_SETTINGS.keys()), set(example.keys()))
+        self.assertIn("adb_path", app_mod.SETTING_PATH_KEYS)
+        self.assertIn("emulator_exe", app_mod.SETTING_PATH_KEYS)
+        self.assertIn("Emulator", app_mod.TAB_NAMES)
+        self.assertEqual(app_mod.TAB_NAMES[-1], "Auto Dump")
+        self.assertEqual(len(app_mod.TAB_NAMES), 11)
 
     def test_run_bat_is_repo_relative(self):
         with open(os.path.join(ROOT, "run.bat"), "r", encoding="utf-8") as fh:

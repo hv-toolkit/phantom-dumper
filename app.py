@@ -36,7 +36,7 @@ TOOLS = os.path.join(ROOT, "tools")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
-from core import deps, finders, ida_bridge, memdump, xapk  # noqa: E402
+from core import adb, deps, emulator, finders, ida_bridge, memdump, xapk  # noqa: E402
 from core.dumpers import (DEFAULT_VA_BASE, write_all_static,  # noqa: E402
                           write_dump_cs, write_il2cpp_h, write_metadata_copy,
                           write_script_json, write_stringliteral_json)
@@ -50,9 +50,10 @@ SETTINGS_PATH = os.path.join(ROOT, "settings.json")
 DEFAULT_OUT = os.path.join(ROOT, "outputs_v8a")
 TAB_NAMES = ["AOB Dumper", "Match Dump", "Knock Dump", "Code Finder",
              "InitBase Finder", "Offset Dumper", "Entities", "Settings",
-             "VM Finder", "Auto Dump"]
+             "VM Finder", "Emulator", "Auto Dump"]
 MODE_VALUES = ["Universal IL2CPP (auto)", "Custom ELF pair"]
 ABI_VALUES = ["Auto", "v8a 64-bit", "v7a 32-bit"]
+EMU_MODES = ["auto", "memory", "installed"]
 ABI_LABEL_TO_DIRS = {"v8a 64-bit": ("arm64-v8a", "arm64"),
                      "v7a 32-bit": ("armeabi-v7a", "armeabi")}
 ABI_DIRS = {"arm64-v8a", "arm64", "armeabi-v7a", "armeabi"}
@@ -105,13 +106,18 @@ DEFAULT_SETTINGS = {
                       "Free Fire, FreeFire"),
     "ida_export": os.path.join(ROOT, "ida", "ida_export.json"),
     "xapk_path": "",
+    "adb_path": "",
+    "emulator_exe": "",
+    "emulator_serial": "",
+    "emulator_package": "",
     "mode": MODE_VALUES[0],
     "abi": ABI_VALUES[0],
 }
 
 # Filesystem-valued settings may be stored relative to the repository root so
 # settings.example.json (and settings.json) stay portable across machines.
-SETTING_PATH_KEYS = ("elf_path", "md_path", "out_dir", "ida_export", "xapk_path")
+SETTING_PATH_KEYS = ("elf_path", "md_path", "out_dir", "ida_export", "xapk_path", "adb_path",
+                     "emulator_exe")
 
 
 def resolve_setting_path(key: str, value: str) -> str:
@@ -468,6 +474,16 @@ class App(tk.Tk):
                    else "Defaults — settings.json not written yet"))
         # VM finder
         self.v_vm_status = tk.StringVar(value="Run the corrected CR/MR scan and pointer stats.")
+        # Emulator
+        self.v_emu_device = tk.StringVar(value=s.get("emulator_serial", ""))
+        self.v_emu_mode = tk.StringVar(value=EMU_MODES[0])
+        self.v_emu_pkg = tk.StringVar(value=s.get("emulator_package", ""))
+        self.v_emu_status = tk.StringVar(value="Scan to discover emulators (LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Waydroid, AVD).")
+        self.v_emu_launch = tk.BooleanVar(value=False)
+        self.v_adb = tk.StringVar(value=s.get("adb_path", ""))
+        self.v_emu_exe = tk.StringVar(value=s.get("emulator_exe", ""))
+        self.emu_devices = []
+        self.emu_display = []
         # Auto
         self.v_auto_status = tk.StringVar(value="Ready")
 
@@ -707,7 +723,7 @@ class App(tk.Tk):
         self.nb.pack(fill="both", expand=True, padx=12, pady=(0, 6))
         builders = [self._tab_aob, self._tab_match, self._tab_knock, self._tab_code,
                     self._tab_initbase, self._tab_offsets, self._tab_entities,
-                    self._tab_settings, self._tab_vm, self._tab_auto]
+                    self._tab_settings, self._tab_vm, self._tab_emulator, self._tab_auto]
         for name, fn in zip(TAB_NAMES, builders):
             frame = tk.Frame(self.nb, bg=BG)
             self.nb.add(frame, text=" %s " % name)
@@ -882,7 +898,12 @@ class App(tk.Tk):
         rows = [
             ("ELF / .so path", self.v_elf, ("file", "ELF image", [("ELF / shared object", "*.so"), ("All files", "*.*")])),
             ("Metadata path", self.v_md, ("file", "global-metadata.dat", [("Metadata", "*.dat"), ("All files", "*.*")])),
-            ("XAPK / APK path", self.v_xapk, ("file", "XAPK / APK bundle", [("XAPK / APK bundle", "*.xapk *.apk *.apks"), ("All files", "*.*")])),
+            ("XAPK / APK path", self.v_xapk, ("file", "XAPK / APK bundle", [("XAPK / APK bundle", "*.xapk *.apk *.apks *.apkm"), ("All files", "*.*")])),
+            ("ADB executable", self.v_adb, ("file", "adb executable", [("adb", "adb.exe"), ("All files", "*.*")])),
+            ("Emulator executable", self.v_emu_exe, ("file", "emulator launcher",
+                                                     [("Emulator launcher", "*.exe"), ("All files", "*.*")])),
+            ("Emulator serial", self.v_emu_device, None),
+            ("Emulator package", self.v_emu_pkg, None),
             ("IDA export JSON", self.v_ida_export, ("file", "ida_export.json", [("JSON", "*.json"), ("All files", "*.*")])),
             ("Output folder", self.v_out, ("dir", None, None)),
             ("VA base", self.v_vabase, None),
@@ -963,6 +984,71 @@ class App(tk.Tk):
             if var is self.v_out:
                 self.refresh_cards()
 
+    # ------------------------------------------------------------ tab: Emulator
+    def _tab_emulator(self, tab):
+        self._tab_header(tab, "Emulator",
+                         "Attach to LDPlayer / BlueStacks / MuMu / Nox / MEmu / Genymotion / Waydroid / AVD over ADB, "
+                         "install an APK / XAPK, launch it and dump libil2cpp.so + global-metadata.dat at runtime "
+                         "(root /proc/<pid>/mem, or the installed splits without root).")
+        p = self._panel(tab, pady=(10, 8))
+        r1 = tk.Frame(p, bg=PANEL)
+        r1.pack(fill="x")
+        lbl = self._lbl(r1, "Emulator")
+        lbl.configure(width=14, anchor="w")
+        lbl.pack(side="left")
+        self.cb_emu_device = self._combo(r1, self.v_emu_device, [], 46)
+        self.cb_emu_device.pack(side="left", padx=(4, 8), fill="x", expand=True)
+        self.btn_emu_scan = ttk.Button(r1, text="Scan Emulators", command=self.on_emu_scan)
+        self.btn_emu_scan.pack(side="left", padx=(0, 6))
+        self.btn_emu_info = ttk.Button(r1, text="Device Info", command=self.on_emu_info)
+        self.btn_emu_info.pack(side="left", padx=(0, 6))
+        self.btn_emu_start = ttk.Button(r1, text="Start Emulator", command=self.on_emu_start)
+        self.btn_emu_start.pack(side="left")
+        r2 = tk.Frame(p, bg=PANEL)
+        r2.pack(fill="x", pady=(8, 0))
+        lbl = self._lbl(r2, "Dump mode")
+        lbl.configure(width=14, anchor="w")
+        lbl.pack(side="left")
+        self.cb_emu_mode = self._combo(r2, self.v_emu_mode, EMU_MODES, 12)
+        self.cb_emu_mode.pack(side="left", padx=(4, 14))
+        lbl = self._lbl(r2, "Package")
+        lbl.configure(width=9, anchor="w")
+        lbl.pack(side="left")
+        self.e_emu_pkg = self._entry(r2, self.v_emu_pkg, 32)
+        self.e_emu_pkg.pack(side="left", padx=(4, 8), fill="x", expand=True)
+        self.btn_emu_launch = ttk.Button(r2, text="Launch App", command=self.on_emu_launch)
+        self.btn_emu_launch.pack(side="left")
+        r3 = tk.Frame(p, bg=PANEL)
+        r3.pack(fill="x", pady=(8, 0))
+        lbl = self._lbl(r3, "APK / XAPK")
+        lbl.configure(width=14, anchor="w")
+        lbl.pack(side="left")
+        self.e_emu_xapk = self._entry(r3, self.v_xapk, 40)
+        self.e_emu_xapk.pack(side="left", padx=(4, 8), fill="x", expand=True)
+        self.btn_emu_browse = ttk.Button(r3, text="Browse…", command=self.on_emu_browse)
+        self.btn_emu_browse.pack(side="left", padx=(0, 6))
+        self.btn_emu_install = ttk.Button(r3, text="Install Bundle", command=self.on_emu_install)
+        self.btn_emu_install.pack(side="left")
+        r4 = tk.Frame(p, bg=PANEL)
+        r4.pack(fill="x", pady=(8, 0))
+        self.btn_emu_runtime = ttk.Button(r4, text="Runtime Dump", command=self.on_emu_runtime)
+        self.btn_emu_runtime.pack(side="left", padx=(0, 6))
+        self.btn_emu_runtime_full = ttk.Button(r4, text="⚡ Runtime Dump + Full Pipeline",
+                                               style="Purple.TButton", command=self.on_emu_runtime_full)
+        self.btn_emu_runtime_full.pack(side="left", padx=(0, 10))
+        tk.Checkbutton(r4, text="Launch before dump", variable=self.v_emu_launch, bg=PANEL,
+                       fg=DIM, activebackground=PANEL, activeforeground=TEXT,
+                       selectcolor=FIELD_BG, font=FONT_SM, highlightthickness=0,
+                       bd=0).pack(side="left")
+        self._status_line(tab, self.v_emu_status, pady=(0, 0))
+        box, self.txt_emu = self._text_panel(tab, height=18, title="Emulator Log")
+        box.pack(fill="both", expand=True, padx=18, pady=(6, 10))
+        for tag, color in (("ok", GREEN), ("err", RED), ("head", ACCENT),
+                           ("dim", "#6C7690"), ("step", "#E9D5FF")):
+            self.txt_emu.tag_configure(tag, foreground=color)
+        self.txt_emu.tag_configure("step", font=(FONT_SB, 9))
+        self.e_emu_pkg.bind("<Return>", lambda _e: self.on_emu_launch())
+
     # ------------------------------------------------------------ tab: Auto Dump
     def _tab_auto(self, tab):
         self._tab_header(tab, "Auto Dump",
@@ -1042,8 +1128,8 @@ class App(tk.Tk):
         self.log("[*] Output: %s" % self.v_out.get())
 
     # ------------------------------------------------------------ logging
-    def log(self, s) -> None:
-        if not hasattr(self, "txt_console"):
+    def _append_console(self, txt, s) -> None:
+        if txt is None:
             return
         s = "" if s is None else str(s)
         t = s.strip()
@@ -1058,10 +1144,23 @@ class App(tk.Tk):
             tag = ("head",)
         elif t.startswith("  ") or " -> " in t:
             tag = ("dim",)
-        self.txt_console.configure(state="normal")
-        self.txt_console.insert("end", s + ("" if s.endswith("\n") else "\n"), tag)
-        self.txt_console.see("end")
-        self.txt_console.configure(state="disabled")
+        txt.configure(state="normal")
+        txt.insert("end", s + ("" if s.endswith("\n") else "\n"), tag)
+        txt.see("end")
+        txt.configure(state="disabled")
+
+    def log(self, s) -> None:
+        if not hasattr(self, "txt_console"):
+            return
+        self._append_console(self.txt_console, s)
+
+    def _emu_log(self, s) -> None:
+        if not hasattr(self, "txt_emu"):
+            return
+        self._append_console(self.txt_emu, s)
+
+    def _emu_post_log(self, s) -> None:
+        self.post("emu_log", s)
 
     # ------------------------------------------------------------ cards / engine
     def _va_base(self) -> int:
@@ -1123,6 +1222,8 @@ class App(tk.Tk):
         for attr in ("btn_aob_scan", "btn_match_go", "btn_knock_go", "btn_code_go",
                      "btn_ib_go", "btn_off_go", "btn_ent_go", "btn_vm_scan",
                      "btn_ida_status", "btn_ida_cross", "btn_ida_pull",
+                     "btn_emu_scan", "btn_emu_info", "btn_emu_start", "btn_emu_install", "btn_emu_launch",
+                     "btn_emu_runtime", "btn_emu_runtime_full", "btn_emu_browse",
                      "btn_dump_so", "btn_dump_md", "btn_gen", "btn_full",
                      "btn_xapk_browse", "btn_xapk_import", "btn_out_browse",
                      "btn_set_save", "btn_attach"):
@@ -1174,6 +1275,9 @@ class App(tk.Tk):
             self.log(payload)
         elif kind == "error":
             name, msg, tb = payload
+            if str(name).startswith("Emulator"):
+                self._ui_emu({"error": msg, "name": name})
+                return
             self.log("[!] %s failed: %s" % (name, msg))
             for ln in tb.strip().splitlines()[-7:]:
                 self.log("    " + ln)
@@ -1210,6 +1314,10 @@ class App(tk.Tk):
             self._ui_auto_done(payload)
         elif kind == "xapk":
             self._ui_xapk(payload)
+        elif kind == "emu_log":
+            self._emu_log(payload)
+        elif kind == "emu":
+            self._ui_emu(payload)
         else:
             self.log("[!] unknown worker message: %s" % kind)
 
@@ -1451,6 +1559,118 @@ class App(tk.Tk):
             p.get("metadata_version") or "?"))
         self.v_status.set("XAPK imported: %s %s (%s)" % (pkg, ver, abi))
         self.log("[*] Engine cache cleared — next scan reloads the extracted pair")
+
+    def _ui_emu(self, p):
+        if p.get("error"):
+            name = p.get("name") or "Emulator"
+            hint = p.get("hint")
+            code = p.get("code")
+            self._emu_log("[!] %s failed: %s" % (name, p["error"]))
+            if hint:
+                self._emu_log("    hint: %s" % hint)
+            self.v_emu_status.set("%s failed — %s" % (name, code or p["error"]))
+            self.v_status.set("%s failed" % name)
+            return
+        if "start" in p:
+            r = p["start"]
+            self._emu_log("[+] Started %s (pid %s) — %s online in %.1fs" % (
+                r.get("name") or r.get("profile") or "emulator", r.get("pid"),
+                r.get("serial") or "?", r.get("seconds") or 0))
+            self.v_emu_status.set("Started %s — %s online" % (
+                r.get("profile") or "emulator", r.get("serial") or "?"))
+            self.v_status.set("Emulator started: %s" % (r.get("serial") or "?"))
+            return
+        if "devices" in p:
+            devs = p.get("devices") or []
+            self.emu_devices = devs
+            self.emu_display = [emulator.format_device(d) for d in devs]
+            self.cb_emu_device.configure(values=self.emu_display)
+            want = (self.settings.get("emulator_serial") or "").strip()
+            pick = 0
+            if want:
+                for i, d in enumerate(devs):
+                    if d.get("serial") == want:
+                        pick = i
+                        break
+            if devs:
+                for i, d in enumerate(devs):
+                    if d.get("state") == "device":
+                        if not (want and devs[pick].get("serial") == want):
+                            pick = i
+                        break
+                self.cb_emu_device.current(pick)
+                self.v_emu_device.set(self.emu_display[pick])
+            for d in devs:
+                self._emu_log("[*] %s" % emulator.format_device(d))
+                if d.get("state_hint"):
+                    self._emu_log("    hint: %s" % d["state_hint"])
+            if devs:
+                self._emu_log("[+] %d emulator(s)/device(s) found" % len(devs))
+            else:
+                self._emu_log("[!] no emulator/device found — start one with ADB debugging enabled, then Scan")
+            self.v_emu_status.set(("%d emulator(s) found" % len(devs)) if devs else "No emulator found")
+            self.v_status.set("Emulator scan: %d device(s)" % len(devs))
+            return
+        if "info" in p:
+            info = p["info"]
+            for line in emulator.format_device_info(info).splitlines():
+                self._emu_log("  " + line)
+            self._emu_log("[+] Device info: %s · %s · %s" % (
+                info.get("serial"), info.get("profile"), info.get("model") or "?"))
+            self.v_emu_status.set("%s · %s · Android %s · %s" % (
+                info.get("serial"), info.get("profile"),
+                info.get("android") or "?", info.get("abi") or "?"))
+            self.v_status.set("Emulator info: %s" % info.get("serial"))
+            return
+        if "install" in p:
+            r = p["install"]
+            ids = ", ".join(s.get("id") or "?" for s in (r.get("splits") or []))
+            self._emu_log("[+] Installed %s %s (%s) — %d split(s): %s" % (
+                r.get("package") or "?", r.get("version_name") or "?",
+                r.get("kind") or "?", len(r.get("splits") or []), ids))
+            if r.get("package"):
+                self.v_emu_pkg.set(r["package"])
+            self.v_emu_status.set("Installed %s %s (%s)" % (
+                r.get("package"), r.get("version_name") or "?", r.get("kind") or "?"))
+            self.v_status.set("Installed %s" % r.get("package"))
+            return
+        if "launch" in p:
+            r = p["launch"]
+            self._emu_log("[+] Launched %s" % r.get("package"))
+            self.v_emu_status.set("Launched %s" % r.get("package"))
+            self.v_status.set("Launched %s" % r.get("package"))
+            return
+        if "runtime" in p:
+            r = p["runtime"]
+            mode = r.get("mode") or "?"
+            elf_path = r.get("elf_path") or ""
+            md_path = r.get("md_path") or ""
+            if elf_path:
+                self.v_elf.set(elf_path)
+            if md_path:
+                self.v_md.set(md_path)
+            self.engine.invalidate()
+            self.refresh_cards()
+            self._emu_log("[+] Runtime dump (%s): %s" % (mode, r.get("soname") or "libil2cpp.so"))
+            if r.get("base") is not None:
+                self._emu_log("    image base 0x%X  pid %s  root %s" % (
+                    int(r["base"]), r.get("pid"), r.get("root") or "-"))
+            if elf_path:
+                self._emu_log("    .so      -> %s" % elf_path)
+            if md_path:
+                md = r.get("metadata") or {}
+                self._emu_log("    metadata -> %s (v%s)" % (md_path, md.get("version") or "?"))
+            for w in r.get("warnings") or []:
+                self._emu_log("[!] %s" % w)
+            offs = r.get("offsets") or {}
+            if offs:
+                self._emu_log("[+] Offsets.hpp: %s  sha256 %s" % (offs.get("path"), offs.get("sha256")))
+            if r.get("package"):
+                self.v_emu_pkg.set(r["package"])
+            self.v_emu_status.set("Runtime dump ok (%s) — %s" % (
+                mode, os.path.basename(elf_path) or "libil2cpp.so"))
+            self.v_status.set("Runtime dump ok (%s)" % mode)
+            return
 
     def _on_close(self):
         try:
@@ -1756,6 +1976,10 @@ class App(tk.Tk):
         new["process_hints"] = self.v_hints.get().strip()
         new["ida_export"] = self.v_ida_export.get().strip()
         new["xapk_path"] = self.v_xapk.get().strip()
+        new["adb_path"] = self.v_adb.get().strip()
+        new["emulator_exe"] = self.v_emu_exe.get().strip()
+        new["emulator_serial"] = self._emu_serial()
+        new["emulator_package"] = self.v_emu_pkg.get().strip()
         mode = self.v_mode.get()
         new["mode"] = mode if mode in MODE_VALUES else MODE_VALUES[0]
         abi = self.v_abi.get()
@@ -1798,9 +2022,16 @@ class App(tk.Tk):
                          (self.v_staticclass, "static_class"),
                          (self.v_initbase_disp, "initbase"), (self.v_cr3, "cr3"),
                          (self.v_hints, "process_hints"), (self.v_ida_export, "ida_export"),
-                         (self.v_xapk, "xapk_path"), (self.v_mode, "mode"),
-                         (self.v_abi, "abi")):
+                         (self.v_xapk, "xapk_path"), (self.v_adb, "adb_path"),
+                         (self.v_emu_exe, "emulator_exe"),
+                         (self.v_emu_device, "emulator_serial"),
+                         (self.v_emu_pkg, "emulator_package"),
+                         (self.v_mode, "mode"), (self.v_abi, "abi")):
             var.set(s.get(key, ""))
+        for i, d in enumerate(getattr(self, "emu_devices", [])):
+            if d.get("serial") == s.get("emulator_serial"):
+                self.cb_emu_device.current(i)
+                break
         self.engine.invalidate()
         self._update_hdr_info()
         self.refresh_cards()
@@ -2130,6 +2361,164 @@ class App(tk.Tk):
 
         self.start_task("XAPK import", job)
 
+    # ------------------------------------------------------------ Emulator actions
+    def _emu_serial(self):
+        """Selected serial: the discovered device row when one is picked, else
+        the typed text (a display label is split on ' · ')."""
+        idx = -1
+        try:
+            idx = self.cb_emu_device.current()
+        except (tk.TclError, AttributeError):
+            idx = -1
+        if 0 <= idx < len(self.emu_devices):
+            return self.emu_devices[idx].get("serial") or ""
+        raw = (self.v_emu_device.get() or "").strip()
+        if " · " in raw:
+            raw = raw.split(" · ", 1)[0].strip()
+        return raw
+
+    def _emu_adb(self):
+        return (self.v_adb.get() or "").strip() or None
+
+    def _emu_exe(self):
+        return (self.v_emu_exe.get() or "").strip() or None
+
+    def _emu_error(self, name, message, hint=None, code=None):
+        self._ui_emu({"error": message, "hint": hint, "code": code, "name": name})
+
+    def _run_emu_job(self, name, fn):
+        """Run fn() on a worker; structured ADB / emulator / XAPK failures land in
+        the Emulator tab as message + hint (no traceback), not the generic error path."""
+        def job():
+            try:
+                fn()
+            except (adb.AdbError, emulator.EmulatorError, xapk.XapkError) as exc:
+                self.post("emu", {"error": str(exc), "hint": getattr(exc, "hint", None),
+                                  "code": getattr(exc, "code", None), "name": name})
+        self.start_task(name, job)
+
+    def on_emu_browse(self):
+        self._browse_file(self.v_xapk, "XAPK / APK bundle",
+                          [("XAPK / APK bundle", "*.xapk *.apk *.apks *.apkm"),
+                           ("All files", "*.*")])
+
+    def on_emu_scan(self):
+        adb_path = self._emu_adb()
+        exe = self._emu_exe()
+
+        def job():
+            log = self._emu_post_log
+            devs = emulator.discover(adb_path, log=log)
+            if not any(d.get("state") == "device" for d in devs):
+                try:
+                    res = emulator.start_emulator(exe=exe, adb=adb_path, log=log)
+                except emulator.EmulatorError as exc:
+                    if exc.code != "emulator_not_installed":
+                        raise
+                    log("[!] %s" % exc)
+                    if exc.hint:
+                        log("    hint: %s" % exc.hint)
+                else:
+                    self.post("emu", {"start": res})
+                    devs = emulator.discover(adb_path, log=log, probe_tcp=False)
+            self.post("emu", {"devices": devs})
+
+        self._run_emu_job("Emulator scan", job)
+
+    def on_emu_start(self):
+        adb_path = self._emu_adb()
+        exe = self._emu_exe()
+
+        def job():
+            log = self._emu_post_log
+            res = emulator.start_emulator(exe=exe, adb=adb_path, log=log)
+            self.post("emu", {"start": res})
+            devs = emulator.discover(adb_path, log=log, probe_tcp=False)
+            self.post("emu", {"devices": devs})
+
+        self._run_emu_job("Emulator start", job)
+
+    def on_emu_info(self):
+        adb_path = self._emu_adb()
+        serial = self._emu_serial() or None
+        exe = self._emu_exe()
+
+        def job():
+            sess = emulator.EmulatorSession.attach(serial=serial, adb=adb_path,
+                                                   log=self._emu_post_log, auto_start=True,
+                                                   emulator_exe=exe)
+            self.post("emu", {"info": sess.device_info()})
+
+        self._run_emu_job("Emulator info", job)
+
+    def on_emu_install(self):
+        adb_path = self._emu_adb()
+        serial = self._emu_serial() or None
+        archive = (self.v_xapk.get() or "").strip()
+        if not archive:
+            self._emu_error("Emulator install", "no APK / XAPK selected",
+                            "Pick an .apk / .xapk / .apkm / .apks file first.", "bundle_missing")
+            return
+        if not os.path.isfile(archive):
+            self._emu_error("Emulator install", "file not found: %s" % archive,
+                            "The bundle path does not exist — browse to the downloaded bundle.",
+                            "bundle_missing")
+            return
+
+        def job():
+            sess = emulator.EmulatorSession.attach(serial=serial, adb=adb_path,
+                                                   log=self._emu_post_log, auto_start=True,
+                                                   emulator_exe=self._emu_exe())
+            res = emulator.install_bundle(sess, archive, log=self._emu_post_log)
+            self.post("emu", {"install": res})
+
+        self._run_emu_job("Emulator install", job)
+
+    def on_emu_launch(self):
+        adb_path = self._emu_adb()
+        serial = self._emu_serial() or None
+        pkg = (self.v_emu_pkg.get() or "").strip()
+        if not pkg:
+            self._emu_error("Emulator launch", "no package name",
+                            "Install a bundle first (its package is read from the manifest) "
+                            "or type the package name.", "no_package")
+            return
+
+        def job():
+            sess = emulator.EmulatorSession.attach(serial=serial, adb=adb_path,
+                                                   log=self._emu_post_log, auto_start=True,
+                                                   emulator_exe=self._emu_exe())
+            res = emulator.launch_app(sess, pkg, log=self._emu_post_log)
+            self.post("emu", {"launch": res})
+
+        self._run_emu_job("Emulator launch", job)
+
+    def on_emu_runtime(self):
+        self._emu_runtime(pipeline=False)
+
+    def on_emu_runtime_full(self):
+        self._emu_runtime(pipeline=True)
+
+    def _emu_runtime(self, pipeline=False):
+        adb_path = self._emu_adb()
+        serial = self._emu_serial() or None
+        pkg = (self.v_emu_pkg.get() or "").strip() or None
+        mode = self.v_emu_mode.get() or EMU_MODES[0]
+        if mode not in EMU_MODES:
+            mode = EMU_MODES[0]
+        outdir = (self.v_out.get() or "").strip() or os.path.join(ROOT, "outputs_emu")
+        launch = bool(self.v_emu_launch.get())
+
+        def job():
+            log = self._emu_post_log
+            sess = emulator.EmulatorSession.attach(serial=serial, adb=adb_path, log=log,
+                                                   auto_start=True, emulator_exe=self._emu_exe())
+            res = emulator.dump_runtime(sess, package=pkg, outdir=outdir, mode=mode,
+                                        log=log, launch=launch, pipeline=pipeline)
+            self.post("emu", {"runtime": res})
+
+        self._run_emu_job("Emulator runtime dump", job)
+
 
 def _selftest() -> int:
     import hashlib
@@ -2414,6 +2803,50 @@ def _selftest() -> int:
             fh.write(settings_backup)
     else:
         save_settings(app.settings)
+
+    # Emulator tab: widgets, selftest (fake adb), and structured errors
+    check(hasattr(app, "cb_emu_device") and hasattr(app, "txt_emu")
+          and hasattr(app, "btn_emu_scan") and hasattr(app, "btn_emu_start")
+          and hasattr(app, "btn_emu_runtime_full") and hasattr(app, "v_emu_exe")
+          and app.v_emu_mode.get() in EMU_MODES
+          and app.v_emu_mode.get() == "auto",
+          "Emulator tab widgets present (mode %s)" % app.v_emu_mode.get())
+    check(emulator._selftest(verbose=False) == 0,
+          "emulator selftest: 29/29 checks")
+    adb_backup = app.v_adb.get()
+    app.v_adb.set(os.path.join(tmp, "missing_adb.exe"))
+    app.on_emu_scan()
+    ok = wait(lambda: "failed" in app.v_emu_status.get().lower())
+    emu_txt = app.txt_emu.get("1.0", "end")
+    check(ok and "adb_missing" in app.v_emu_status.get() and "hint:" in emu_txt
+          and "Traceback" not in emu_txt,
+          "Emulator missing-adb error: hint shown, no traceback (%s)" % app.v_emu_status.get()[:64])
+    app.v_adb.set(adb_backup)
+    xapk_backup = app.v_xapk.get()
+    app.v_xapk.set("")
+    app.on_emu_install()
+    app.update()
+    emu_txt = app.txt_emu.get("1.0", "end")
+    check("no APK / XAPK selected" in emu_txt and "hint:" in emu_txt
+          and "Emulator install failed" in app.v_emu_status.get(),
+          "Emulator install without bundle -> clean error + hint")
+    app.v_xapk.set(xapk_backup)
+    exe_backup = app.v_emu_exe.get()
+    app.v_emu_exe.set(os.path.join(tmp, "missing_emulator.exe"))
+    app.v_emu_status.set("")
+    app.on_emu_start()
+    ok = wait(lambda: "failed" in app.v_emu_status.get().lower())
+    emu_txt = app.txt_emu.get("1.0", "end")
+    check(ok and "emulator_not_installed" in app.v_emu_status.get() and "hint:" in emu_txt
+          and "Traceback" not in emu_txt,
+          "Emulator start missing-exe error: hint shown, no traceback (%s)" % app.v_emu_status.get()[:64])
+    app.v_emu_exe.set(exe_backup)
+    app._ui_emu({"start": {"profile": "LDPlayer", "name": "LDPlayer 9", "pid": 4242,
+                           "serial": "127.0.0.1:5555", "seconds": 12.5}})
+    check("Started LDPlayer" in app.v_emu_status.get()
+          and "Started LDPlayer 9" in app.txt_emu.get("1.0", "end"),
+          "Emulator start UI: %s" % app.v_emu_status.get())
+    app.v_emu_status.set("Scan to discover emulators (LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Waydroid, AVD).")
 
     console_tail = app.txt_console.get("1.0", "end")[-1500:]
     app.v_off_out.set(os.path.join(outdir0, "Offsets.hpp"))

@@ -65,57 +65,112 @@ class MemDumpError(Exception):
 
 
 # ====================================================================== ELF / metadata header parsing
+EM_ARM = 40
+EM_386 = 3
+EM_X86_64 = 62
+ELF_MACHINES = (EM_AARCH64, EM_ARM, EM_386, EM_X86_64)
+
+
 def is_elf64(data: bytes) -> bool:
     return len(data) >= 64 and data[:4] == ELF_MAGIC and data[4] == 2 and data[5] == 1
 
 
-def read_elf64_info(mem, base: int):
-    """Parse an ELF64-LE header + program headers from `mem` at `base`.
-    Returns {machine, entry, phoff, phentsize, phnum, span, loads, dyn} or None."""
+def is_elf(data: bytes) -> bool:
+    """ELF32-LE or ELF64-LE magic check (52-byte minimum header)."""
+    return len(data) >= 52 and data[:4] == ELF_MAGIC and data[4] in (1, 2) and data[5] == 1
+
+
+def read_elf_info(mem, base: int):
+    """Parse an ELF64-LE or ELF32-LE header + program headers from `mem` at
+    `base`. Returns {class, ptr_size, machine, entry, phoff, phentsize, phnum,
+    span, loads, dyn} or None."""
     h = mem.read(base, 64)
-    if not is_elf64(h):
+    if len(h) < 52 or h[:4] != ELF_MAGIC or h[5] != 1:
         return None
-    machine = struct.unpack_from("<H", h, 0x12)[0]
-    entry = struct.unpack_from("<Q", h, 0x18)[0]
-    phoff = struct.unpack_from("<Q", h, 0x20)[0]
-    phentsize = struct.unpack_from("<H", h, 0x36)[0]
-    phnum = struct.unpack_from("<H", h, 0x38)[0]
-    if phentsize != 56 or not (0 < phnum <= 128) or phoff > 0x10000:
+    cls = h[4]
+    if cls == 2:
+        if len(h) < 64:
+            return None
+        machine = struct.unpack_from("<H", h, 0x12)[0]
+        entry = struct.unpack_from("<Q", h, 0x18)[0]
+        phoff = struct.unpack_from("<Q", h, 0x20)[0]
+        phentsize = struct.unpack_from("<H", h, 0x36)[0]
+        phnum = struct.unpack_from("<H", h, 0x38)[0]
+        if phentsize != 56 or not (0 < phnum <= 128) or phoff > 0x10000:
+            return None
+        ph = mem.read(base + phoff, phnum * 56)
+        if len(ph) < phnum * 56:
+            return None
+        loads = []
+        dyn = None
+        span = 0
+        for i in range(phnum):
+            p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = \
+                struct.unpack_from("<IIQQQQQQ", ph, i * 56)
+            if p_type == 1 and p_memsz:  # PT_LOAD
+                end = p_vaddr + p_memsz
+                if end > span:
+                    span = end
+                loads.append((p_offset, p_vaddr, p_filesz, p_memsz, p_flags))
+            elif p_type == 2 and p_filesz >= 16:  # PT_DYNAMIC
+                dyn = (p_vaddr, min(p_filesz, 0x10000))
+        ptr_size = 8
+    elif cls == 1:
+        machine = struct.unpack_from("<H", h, 0x12)[0]
+        entry = struct.unpack_from("<I", h, 0x18)[0]
+        phoff = struct.unpack_from("<I", h, 0x1C)[0]
+        phentsize = struct.unpack_from("<H", h, 0x2A)[0]
+        phnum = struct.unpack_from("<H", h, 0x2C)[0]
+        if phentsize != 32 or not (0 < phnum <= 128) or phoff > 0x10000:
+            return None
+        ph = mem.read(base + phoff, phnum * 32)
+        if len(ph) < phnum * 32:
+            return None
+        loads = []
+        dyn = None
+        span = 0
+        for i in range(phnum):
+            p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align = \
+                struct.unpack_from("<IIIIIIII", ph, i * 32)
+            if p_type == 1 and p_memsz:  # PT_LOAD
+                end = p_vaddr + p_memsz
+                if end > span:
+                    span = end
+                loads.append((p_offset, p_vaddr, p_filesz, p_memsz, p_flags))
+            elif p_type == 2 and p_filesz >= 8:  # PT_DYNAMIC
+                dyn = (p_vaddr, min(p_filesz, 0x10000))
+        ptr_size = 4
+    else:
         return None
-    ph = mem.read(base + phoff, phnum * 56)
-    if len(ph) < phnum * 56:
-        return None
-    loads = []
-    dyn = None
-    span = 0
-    for i in range(phnum):
-        p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = \
-            struct.unpack_from("<IIQQQQQQ", ph, i * 56)
-        if p_type == 1 and p_memsz:  # PT_LOAD
-            end = p_vaddr + p_memsz
-            if end > span:
-                span = end
-            loads.append((p_offset, p_vaddr, p_filesz, p_memsz, p_flags))
-        elif p_type == 2 and p_filesz >= 16:  # PT_DYNAMIC
-            dyn = (p_vaddr, min(p_filesz, 0x10000))
     if not loads or span < 0x100000 or span > 0x80000000:
         return None
-    return {"machine": machine, "entry": entry, "phoff": phoff, "phentsize": phentsize,
-            "phnum": phnum, "span": span, "loads": loads, "dyn": dyn}
+    return {"class": 64 if cls == 2 else 32, "ptr_size": ptr_size, "machine": machine,
+            "entry": entry, "phoff": phoff, "phentsize": phentsize, "phnum": phnum,
+            "span": span, "loads": loads, "dyn": dyn}
+
+
+def read_elf64_info(mem, base: int):
+    """ELF64-only view of read_elf_info (kept for callers that expect ELF64)."""
+    info = read_elf_info(mem, base)
+    return info if info and info["class"] == 64 else None
 
 
 def elf_soname(mem, base: int, info: dict) -> str:
-    """DT_SONAME from the in-memory dynamic table (empty string if absent)."""
+    """DT_SONAME from the in-memory dynamic table (empty string if absent).
+    ELF64 dyn entries are 16 bytes (<QQ); ELF32 entries are 8 bytes (<II)."""
     if not info.get("dyn"):
         return ""
     dv, dsz = info["dyn"]
     raw = mem.read(base + dv, dsz)
-    if len(raw) < 16:
+    ptr = 4 if info.get("ptr_size", 8) == 4 else 8
+    entsize = ptr * 2
+    if len(raw) < entsize:
         return ""
+    fmt = "<II" if ptr == 4 else "<QQ"
     strtab = 0
     soname_off = None
-    for i in range(0, len(raw) - 15, 16):
-        tag, val = struct.unpack_from("<QQ", raw, i)
+    for i in range(0, len(raw) - entsize + 1, entsize):
+        tag, val = struct.unpack_from(fmt, raw, i)
         if tag == 0:
             break
         if tag == 5:      # DT_STRTAB
@@ -482,8 +537,9 @@ class FileMemory:
 
 # ====================================================================== finders
 def find_elf_image(mem, log=None):
-    """Locate the libil2cpp ELF64 image: module list first, then a VMA scan for
-    the ELF magic. Returns {base, span, soname, machine} or None."""
+    """Locate the libil2cpp ELF image (ELF64 AArch64 or ELF32 ARM/x86):
+    module list first, then a VMA scan for the ELF magic. Returns
+    {base, span, soname, machine, class, via} or None."""
     say = log or (lambda *a: None)
     try:
         mods = mem.modules()
@@ -493,17 +549,19 @@ def find_elf_image(mem, log=None):
         nm = (mo.get("name") or "").lower()
         if "libil2cpp" in nm:
             base = mo["base"]
-            info = read_elf64_info(mem, base)
+            info = read_elf_info(mem, base)
             if info:
                 soname = elf_soname(mem, base, info) or mo.get("name") or "libil2cpp.so"
-                say("[+] libil2cpp module: %s @ 0x%X (span %.2f MB)" % (
-                    soname, base, info["span"] / 1048576))
+                say("[+] libil2cpp module: %s @ 0x%X (ELF%d span %.2f MB)" % (
+                    soname, base, info["class"], info["span"] / 1048576))
                 return {"base": base, "span": info["span"], "soname": soname,
-                        "machine": info["machine"], "via": "module"}
+                        "machine": info["machine"], "class": info["class"], "via": "module"}
     regs = mem.regions()
     total = sum(r["size"] for r in regs)
     say("[*] VMA scan: %d regions, %.1f MB committed" % (len(regs), total / 1048576))
-    step = 1 << 20
+    step = int(getattr(mem, "scan_step", 1 << 20) or (1 << 20))
+    if step < 0x1000:
+        step = 1 << 20
     for reg in regs:
         rb, rs = reg["base"], reg["size"]
         if rs < 0x100000:
@@ -521,13 +579,14 @@ def find_elf_image(mem, log=None):
                 cand = pos + k
                 if cand & 0xFFF:
                     continue
-                info = read_elf64_info(mem, cand)
-                if info and info["machine"] == EM_AARCH64:
+                info = read_elf_info(mem, cand)
+                if info and info["machine"] in ELF_MACHINES:
                     soname = elf_soname(mem, cand, info) or "libil2cpp.so"
-                    say("[+] ELF64 image: %s @ 0x%X (span %.2f MB)" % (
-                        soname, cand, info["span"] / 1048576))
+                    say("[+] ELF%d image: %s @ 0x%X (span %.2f MB)" % (
+                        info["class"], soname, cand, info["span"] / 1048576))
                     return {"base": cand, "span": info["span"], "soname": soname,
-                            "machine": info["machine"], "via": "vma_scan"}
+                            "machine": info["machine"], "class": info["class"],
+                            "via": "vma_scan"}
             pos += n
     return None
 
@@ -538,7 +597,9 @@ def scan_metadata(mem, log=None, max_hits: int = 8):
     say = log or (lambda *a: None)
     seen = set()
     hits = []
-    step = 4 << 20
+    step = int(getattr(mem, "scan_step", 4 << 20) or (4 << 20))
+    if step < MD_HDR_LEN:
+        step = 4 << 20
     overlap = len(MD_MAGIC_BYTES) - 1
     for reg in mem.regions():
         rb, rs = reg["base"], reg["size"]
@@ -595,35 +656,52 @@ def _sha256_file(path: str) -> str:
 def _patch_flat_elf(path: str, info: dict):
     """Turn the flat memory image into a self-consistent link-time ELF:
     PT_LOAD p_offset = p_vaddr and p_filesz = p_memsz; other phdrs follow their
-    vaddr; section headers are dropped (their data lives outside PT_LOADs)."""
+    vaddr; section headers are dropped (their data lives outside PT_LOADs).
+    Handles both ELF64 (56-byte phdrs) and ELF32 (32-byte phdrs)."""
     with open(path, "r+b") as f:
-        f.seek(0x28)
-        f.write(struct.pack("<Q", 0))          # e_shoff
-        f.seek(0x3C)
-        f.write(struct.pack("<HH", 0, 0))      # e_shnum, e_shstrndx
+        if info.get("class", 64) == 32:
+            f.seek(0x20)
+            f.write(struct.pack("<I", 0))      # e_shoff
+            f.seek(0x30)
+            f.write(struct.pack("<HH", 0, 0))  # e_shnum, e_shstrndx
+            fmt, size = "<IIIIIIII", 32
+        else:
+            f.seek(0x28)
+            f.write(struct.pack("<Q", 0))      # e_shoff
+            f.seek(0x3C)
+            f.write(struct.pack("<HH", 0, 0))  # e_shnum, e_shstrndx
+            fmt, size = "<IIQQQQQQ", 56
         for i in range(info["phnum"]):
             off = info["phoff"] + i * info["phentsize"]
             f.seek(off)
-            raw = f.read(56)
-            if len(raw) < 56:
+            raw = f.read(size)
+            if len(raw) < size:
                 break
-            p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = \
-                struct.unpack("<IIQQQQQQ", raw)
+            if size == 32:
+                p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align = \
+                    struct.unpack(fmt, raw)
+            else:
+                p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align = \
+                    struct.unpack(fmt, raw)
             if p_type == 1:  # PT_LOAD
                 p_offset, p_filesz = p_vaddr, p_memsz
             elif p_vaddr:
                 p_offset = p_vaddr
             f.seek(off)
-            f.write(struct.pack("<IIQQQQQQ", p_type, p_flags, p_offset, p_vaddr,
-                                p_paddr, p_filesz, p_memsz, p_align))
+            if size == 32:
+                f.write(struct.pack(fmt, p_type, p_offset, p_vaddr, p_paddr,
+                                    p_filesz, p_memsz, p_flags, p_align))
+            else:
+                f.write(struct.pack(fmt, p_type, p_flags, p_offset, p_vaddr,
+                                    p_paddr, p_filesz, p_memsz, p_align))
 
 
 def dump_elf_image(mem, base: int, span: int, out_path: str, log=None) -> dict:
     """Dump [base, base+span) flat, then normalize the ELF header in place."""
     say = log or (lambda *a: None)
-    info = read_elf64_info(mem, base)
+    info = read_elf_info(mem, base)
     if not info:
-        raise MemDumpError("no valid ELF64 header at 0x%X" % base)
+        raise MemDumpError("no valid ELF header at 0x%X" % base)
     if info["span"] > span:
         span = info["span"]
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -687,7 +765,7 @@ def dump_from_process(pid: int, outdir: str, log=None) -> dict:
         say("[*] Attached to PID %d" % pid)
         img = find_elf_image(mem, say)
         if not img:
-            raise MemDumpError("libil2cpp ELF64 image not found in PID %d" % pid)
+            raise MemDumpError("libil2cpp ELF image not found in PID %d" % pid)
         mds = scan_metadata(mem, say)
         if not mds:
             raise MemDumpError("global-metadata header (0xFAB11BAF) not found in PID %d" % pid)
@@ -710,7 +788,7 @@ def dump_from_file(elf_path: str, md_path: str, outdir: str, base: int = DEFAULT
     with FileMemory(elf_path, base=base, md_path=md_path) as mem:
         img = find_elf_image(mem, say)
         if not img:
-            raise MemDumpError("ELF64 image not found in file-backed memory")
+            raise MemDumpError("libil2cpp ELF image not found in file-backed memory")
         mds = scan_metadata(mem, say)
         if not mds:
             raise MemDumpError("metadata header not found in file-backed memory")

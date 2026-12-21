@@ -1,10 +1,10 @@
 # Architecture
 
 Phantom Dumper is a single pure-Python engine with three front ends: the
-10-tab tkinter GUI (`app.py`), the CLI tools in `tools/`, and the module entry
-points `python -m core.xapk` / `core.memdump` / `core.ida_bridge`. Every front
-end resolves the repository root from its own `__file__`; nothing depends on a
-machine-specific path.
+11-tab tkinter GUI (`app.py`), the CLI tools in `tools/`, and the module entry
+points `python -m core.xapk` / `core.memdump` / `core.emulator` /
+`core.ida_bridge`. Every front end resolves the repository root from its own
+`__file__`; nothing depends on a machine-specific path.
 
 ## Design principles
 
@@ -40,7 +40,9 @@ machine-specific path.
 | `core/finders.py` | Everything the GUI tabs call: AOB compile/scan, InitBase capstone walk, pointer-generic CR/MR discovery, method lookup, entity search, knock scan, class layout | `parse_aob`, `aob_scan`, `find_registrations`, `find_code_registration`, `find_metadata_registration` |
 | `core/dumpers.py` | Output generators: `dump.cs`, `script.json`, `stringliteral.json`, `il2cpp.h`, metadata/ELF copies, `write_all_static()` | `write_all_static(ic, outdir, va_base)` |
 | `core/xapk.py` | XAPK / APK / APKS / ZIP importer: manifest parsing, split scanning, dual-ABI extraction, per-ABI validation | `inspect(archive)`, `extract(archive, dest_root=None, dest_dir=None)` |
-| `core/memdump.py` | Windows live-process dumper (`ReadProcessMemory`, module + VMA ELF64 scan, metadata-header scan, flat image patch) plus `FileMemory` replay and selftest | `python -m core.memdump processes\|dump\|selftest` |
+| `core/memdump.py` | Live-process dumper (`ReadProcessMemory`, module + VMA ELF32/ELF64 image scan, metadata-header scan, flat image patch) plus `FileMemory` replay and selftest | `python -m core.memdump processes\|dump\|selftest` |
+| `core/adb.py` | ADB client wrapper: binary discovery (PATH, `ADB_PATH`, SDK, emulator folders), `devices -l` parsing, connect probes, `shell` / `exec-out` / `pull` / `install` / `install-multiple`, `INSTALL_FAILED_*` hints, structured `AdbError` | `Adb(path)`, `find_adb`, `adb_candidates`, `parse_devices`, `parse_install_output` |
+| `core/emulator.py` | Emulator attach / install / runtime dump: profiles + 32 endpoint discovery, host launcher detection + auto-start (`emulator_programs`, `find_emulator`, `start_emulator`, `ensure_device`), AXML + bundle manifests, ABI/density split selection, `AdbProcessMemory`, `EmulatorSession`, `install_bundle`, `launch_app`, `dump_runtime`, selftest, CLI | `python -m core.emulator programs\|doctor\|start\|devices\|info\|install\|launch\|dump\|selftest` |
 | `core/ida_bridge.py` | Optional IDA bridge: loads `ida/ida_export.json`, compares probe qwords/bytes and target RVAs, checks InitBase chain tokens, subprocess MCP pull | `python -m core.ida_bridge status\|summary\|pull\|crosscheck` |
 | `tools/build_offsets.py` | Builds the full generic metadata-driven `Offsets.hpp` for every target, MAX reference pair included (BASE constants, InitBase chain when derived, per-type field constants); legacy `rewrite()`/`build()` keep the canonical 401-label template rewrite for unit tests | `rewrite()`, `build(out_path)`, `generic_build(ic, out_path, label)`, `build_for(ic, out_path)` |
 | `tools/labels.py` | Parses the 401 `constexpr` rows of the canonical template (line, type, name, value, comment, section) | `load(path)` |
@@ -80,6 +82,33 @@ flowchart LR
     SO --> VAL["validate ELF class/machine per ABI<br/>+ metadata magic 0xFAB11BAF/version"]
     MD --> VAL
     VAL --> OUT["input/xapk/&lt;package&gt;_&lt;version&gt;/<br/>libil2cpp.so · &lt;abi&gt;/libil2cpp.so · global-metadata.dat"]
+```
+
+### Emulator auto-start, install & runtime dump (`core.emulator`)
+
+```mermaid
+flowchart TD
+    A["python -m core.emulator ...<br/>GUI Emulator tab / attach(auto_start=True)"] --> D["discover<br/>adb devices -l + TCP pre-check 32 endpoints → adb connect"]
+    D --> ON{"online device?"}
+    ON -- yes --> ATT["EmulatorSession.attach"]
+    ON -- no --> ED{"ensure_device<br/>auto_start?"}
+    ED -- no --> ERR["structured error<br/>no_device / device_not_found / device_offline"]
+    ED -- yes --> PROG["emulator_programs / find_emulator<br/>LDPlayer · BlueStacks · MuMu · Nox · MEmu ·<br/>Genymotion · Android AVD · Waydroid · explicit exe"]
+    PROG -- none / exe missing --> NI["emulator_not_installed<br/>hint logged → regular no_device"]
+    PROG --> SP["_spawn detached launcher"]
+    SP --> WAIT["wait_for_device: poll adb devices +<br/>profile TCP probes until --boot-wait"]
+    WAIT -- early exit --> SF["emulator_start_failed"]
+    WAIT -- timeout --> TO["emulator_timeout"]
+    WAIT -- online --> ATT
+    ATT --> INS["install_bundle<br/>manifest → base + ABI/density splits →<br/>adb install-multiple [-r -d] (-t retry)"]
+    INS --> LAU["launch_app<br/>monkey / am start"]
+    LAU --> DUMP{"dump_runtime<br/>mode auto | memory | installed"}
+    DUMP -- memory --> MEM["root: /proc/pid/maps +<br/>exec-out dd /proc/pid/mem →<br/>flat ELF32/ELF64 + metadata"]
+    DUMP -- installed --> INST["pm path → pull splits →<br/>core.xapk.extract (no root)"]
+    DUMP -- auto --> MEM
+    MEM -- root/memory fails --> INST
+    MEM --> PIPE["optional --pipeline:<br/>tools/gen_static.py → dump.cs · script.json ·<br/>stringliteral.json · il2cpp.h · Offsets.hpp"]
+    INST --> PIPE
 ```
 
 ### Live memory capture (`core.memdump`)
@@ -264,8 +293,12 @@ pair included (when `label is None` on the reference target it fills in
 - Worker results are marshalled back to the tkinter main loop through a queue;
   the Pipeline Console is the append-only log surface.
 - `app.py --selftest` drives the real `App` class: builds every tab, exercises
-  workers and the synthetic XAPK import, then restores `settings.json`
-  byte-for-byte.
+  workers, the synthetic XAPK import and the Emulator tab error paths, then
+  restores `settings.json` byte-for-byte. Emulator selftests and unit tests run
+  against in-memory ADB/process doubles (`_FakeAdb`, `_FakeProcMemory`) and
+  injected `spawn`/`list_fn`/`clock_fn` hooks, so no emulator or adb binary is
+  required; the live host path is `python -m core.emulator programs` /
+  `doctor` / `start` and the GUI buttons.
 
 ## Extension points
 
@@ -280,5 +313,8 @@ pair included (when `label is None` on the reference target it fills in
   resolved coordinates.
 - **New output format:** add a writer in `core/dumpers.py` and call it from
   `write_all_static`; keep `il2cpp.h` and copies untouched.
-- **New live-capture target:** `core/memdump.py` is ELF64/AArch64-oriented; add
-  per-ABI image detection next to `find_elf_images`.
+- **New emulator profile / launcher:** add the endpoints + prop markers to
+  `PROFILES` in `core/emulator.py` and the install-path candidates to
+  `emulator_programs()`; attach, install and runtime dump need no changes.
+- **New live-capture target:** `core/memdump.py` covers ELF32 and ELF64 ARM /
+  x86 images; add per-ABI image detection next to `find_elf_images`.

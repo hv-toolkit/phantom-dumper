@@ -107,6 +107,33 @@ as `tools/build_offsets.py` and `tools/gen_static.py`.
 Filter metadata type definitions, select a row, inspect the full rebuilt class
 layout in the lower pane, export the list.
 
+### Emulator
+
+Attach to an Android emulator over ADB, install an APK/XAPK, launch it and dump
+`libil2cpp.so` + `global-metadata.dat` at runtime. See
+[Emulator attach & runtime dump](#emulator-attach--runtime-dump) for the CLI.
+
+- **Row 1** — device combo, `Scan Emulators`, `Device Info`, `Start Emulator`.
+  **Scan Emulators** lists `adb devices -l` + TCP-probes the 32 known emulator
+  endpoints, and when no device is online it starts an installed host launcher
+  (LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Android AVD, Waydroid —
+  or the **Emulator executable** set in Settings) and waits for it to boot.
+  **Start Emulator** does only the launch + wait. **Device Info** prints
+  props, profile, Android version, ABIs, native bridge and density.
+- **Row 2** — dump mode (`auto` / `memory` / `installed`), package field,
+  `Launch App`.
+- **Row 3** — APK / XAPK path + `Browse…` + `Install Bundle` (splits chosen by
+  device ABI + density; the installed package prefills the Package field).
+- **Row 4** — `Runtime Dump`, `⚡ Runtime Dump + Full Pipeline`,
+  `Launch before dump`.
+- **Emulator Log** — every `[*]` / `[+]` / `[!]` line; structured failures
+  show the message plus `hint:` and the status line shows
+  `<job> failed — <code>` (no traceback). A runtime dump updates the
+  ELF/metadata paths, clears the engine cache and refreshes the Auto Dump cards.
+
+**Device Info**, **Install Bundle**, **Launch App** and both runtime-dump
+buttons also auto-start an installed emulator when no device is online.
+
 ### Settings
 
 Edit and save every key in `settings.json` (see [Settings reference](#settings-reference)).
@@ -141,6 +168,65 @@ In the GUI, `Import XAPK` does the same on the worker lock and then applies the
 result: with `Auto` ABI the preferred `.so` is loaded; with `v8a 64-bit` /
 `v7a 32-bit` the matching sibling under `<dest>` is selected (if missing, the
 current ELF stays and a warning is logged).
+
+## Emulator attach & runtime dump
+
+```powershell
+python -m core.emulator programs                     # installed host launchers
+python -m core.emulator doctor                       # live report: adb, launchers, devices
+python -m core.emulator devices [--start]            # list devices (TCP-probes 32 endpoints); --start launches one
+python -m core.emulator start [--profile LDPlayer] [--emu-exe <exe>] [--args "-avd Pixel_7"] [--boot-wait 90]
+python -m core.emulator info    [--serial 127.0.0.1:5555]
+python -m core.emulator install <bundle> [--launch]
+python -m core.emulator launch  <package> [--activity .MainActivity]
+python -m core.emulator dump    [--package <pkg>] [--mode auto|memory|installed] [--out <dir>]
+                                [--launch] [--wait 20] [--pipeline] [--va-base 0x0]
+python -m core.emulator selftest [--verbose]         # 29 offline checks
+```
+
+Common flags: `--adb <path>` (override auto-detect), `--serial <serial>`
+(default: first online device). `info` / `install` / `launch` / `dump`
+auto-start an installed emulator when no device is online; add `--no-start`
+to disable, `--emu-exe <exe>` to pick the launcher, `--boot-wait <sec>`
+(default 90) to bound the wait.
+
+**Auto-start.** With no online device, `start_emulator()` scans the host for
+installed launchers — LDPlayer (`dnplayer.exe`), BlueStacks (`HD-Player.exe`),
+MuMu (`MuMuPlayer.exe` / `NemuPlayer.exe`), Nox (`Nox.exe`), MEmu
+(`MEmu.exe`), Genymotion (`genymotion.exe` / `player.exe`), Android AVD
+(`emulator.exe -avd <name>` per `*.ini` in the AVD home) and Waydroid
+(`waydroid session start`) — under `%ProgramFiles%`, `%ProgramFiles(x86)%`,
+`%LOCALAPPDATA%`, the `C:`/`D:`/`E:` roots, `ANDROID_HOME`/`ANDROID_SDK_ROOT`
+and `PATH`. The launcher is spawned detached and `adb devices` plus the
+profile's TCP endpoints are polled until the device is online.
+`find_emulator(profile)` picks an exact profile match first, then a substring
+match; without a profile the first installed launcher is used.
+
+| Outcome | Error code | Behaviour |
+|---------|------------|-----------|
+| Nothing installed, or explicit `--emu-exe` missing | `emulator_not_installed` | Hint logged; attach falls through to the regular `no_device` / `device_not_found` error |
+| Launcher exited before a device appeared | `emulator_start_failed` | Hint: run the emulator manually, check VT-x/AMD-V and antivirus |
+| Still booting after `--boot-wait` | `emulator_timeout` | Hint: wait and Scan again, or raise `--boot-wait` |
+
+**Install** reads the bundle manifest without unpacking the whole archive
+(`.xapk` `manifest.json` / base `AndroidManifest.xml`, `.apkm` `info.json`,
+`.apks` split names, plain `.apk`), picks `base` + non-config splits, the ABI
+split matching the device `abilist` (all ARM ABIs when a native bridge such as
+`libndk_translation.so` is active; `no_matching_abi` otherwise), and the
+density bucket nearest `ro.sf.lcd_density` (anydpi/nodpi always kept). It runs
+`adb install-multiple -r -d`, retrying once with `-t` on
+`INSTALL_FAILED_TEST_ONLY`, and maps every `INSTALL_FAILED_*` code to a hint.
+
+**Runtime dump modes:**
+
+| Mode | How | Needs |
+|------|-----|-------|
+| `memory` | root (`adb root` or `su -c`) → `/proc/<pid>/maps` + `/proc/<pid>/mem` via `adb exec-out dd` → flat patched ELF (`libil2cpp_(0xBASE).so`, ELF32 + ELF64) + metadata (`global-metadata_v<ver>_(0xBASE).dat`) | rootable emulator (LDPlayer, MEmu, Nox, Genymotion, AVD userdebug) |
+| `installed` | `pm path <pkg>` → pull all installed splits → `core.xapk.extract()` → `libil2cpp.so` + `global-metadata.dat` | no root; the app must be installed |
+| `auto` | try `memory`, fall back to `installed` on root/memory failure | either |
+
+`--pipeline` runs the static pipeline on the dumped pair (`dump.cs`,
+`script.json`, `stringliteral.json`, `il2cpp.h`, full generic `Offsets.hpp`).
 
 ## ABI selector
 
@@ -213,8 +299,8 @@ slots are reported `ida_zero`; `0xFF` fill in the NOBITS tail is `ida_uninit`
 
 `settings.json` lives next to `app.py` and is gitignored;
 `settings.example.json` is the tracked portable template. Filesystem-valued
-keys (`elf_path`, `md_path`, `out_dir`, `ida_export`, `xapk_path`) may be
-relative to the repo root and are resolved on load.
+keys (`elf_path`, `md_path`, `out_dir`, `ida_export`, `xapk_path`, `adb_path`,
+`emulator_exe`) may be relative to the repo root and are resolved on load.
 
 | Key | Example / default | Notes |
 |-----|-------------------|-------|
@@ -231,10 +317,14 @@ relative to the repo root and are resolved on load.
 | `process_hints` | `HD-Player.exe, …` | Attach candidates |
 | `ida_export` | `ida/ida_export.json` | IDA export file |
 | `xapk_path` | `""` | Last imported bundle |
+| `adb_path` | `""` | ADB executable override (empty → auto-detect) |
+| `emulator_exe` | `""` | Emulator launcher override for auto-start (empty → detect installed launchers) |
+| `emulator_serial` | `""` | Last selected emulator serial (e.g. `127.0.0.1:5555`) |
+| `emulator_package` | `""` | Package installed / launched / dumped on the emulator |
 | `mode` | `Universal IL2CPP (auto)` | `Universal IL2CPP (auto)` / `Custom ELF pair` |
 | `abi` | `Auto` | `Auto` / `v8a 64-bit` / `v7a 32-bit` |
 
-Hex fields accept `0x…` or bare hex. Unknown `mode` falls back to
+19 keys total. Hex fields accept `0x…` or bare hex. Unknown `mode` falls back to
 `Universal IL2CPP (auto)`; unknown `abi` falls back to `Auto`.
 
 ## CLI reference
@@ -250,8 +340,9 @@ Hex fields accept `0x…` or bare hex. Unknown `mode` falls back to
 | `python tools/labels.py` | Lists/parses the 401 template labels |
 | `python -m core.xapk info\|extract` | XAPK/APK/APKS/ZIP inspection and extraction |
 | `python -m core.memdump processes\|dump\|selftest` | Live attach and replay |
+| `python -m core.emulator programs\|doctor\|start\|devices\|info\|install\|launch\|dump\|selftest` | Installed launchers, live host report, emulator auto-start, attach, APK/XAPK install, runtime dump |
 | `python -m core.ida_bridge status\|summary\|pull\|crosscheck [so] [md]\|manifest [so] [md] [out]` | IDA export bridge + target manifest |
-| `python -m unittest discover -s tests -v` | 24 offline unit tests |
+| `python -m unittest discover -s tests -v` | 46 offline unit tests |
 
 ## Troubleshooting
 
@@ -263,5 +354,11 @@ Hex fields accept `0x…` or bare hex. Unknown `mode` falls back to
 | XAPK import logs warnings but completes | Warnings mean a split had an unexpected ELF class or metadata version; check the logged split names |
 | `Offsets.hpp` has few types | The generic builder emits every field-bearing type whose layout resolves (literal/const-only types carry no offset). Any `stride`-sourced or unresolved type is counted in the build log's skipped count — on CODM v23 and FFN v29 that count is 0 |
 | `app.py --selftest` fails on a fresh clone | `input/` is gitignored; place the MAX pair there first, or run the offline unit tests instead |
+| `no_device` / `device_not_found` even though an emulator is installed | Run `python -m core.emulator doctor` — it lists adb candidates and detected launchers; if the launcher is in a non-standard folder, set `emulator_exe` (Settings → Emulator executable) or pass `--emu-exe`. Enable ADB debugging inside the emulator |
+| `emulator_not_installed` | No supported launcher was found (LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Android AVD, Waydroid) — install one or point `emulator_exe` / `--emu-exe` at its `.exe` |
+| `emulator_timeout` | The emulator is still booting — wait a few seconds and Scan again, or raise `--boot-wait`; first boot of an AVD can take minutes |
+| `emulator_start_failed` | The launcher exited early — run it once manually; on Windows check VT-x/AMD-V virtualization and antivirus quarantine |
+| `device_unauthorized` | Accept the "Allow USB debugging" prompt inside the emulator (enable Developer options first) |
+| `no_matching_abi` | The bundle has no split matching the emulator ABI and no native bridge is active — use an x86/x86_64 split bundle or an emulator with ARM translation |
 | IDA cross-check shows `ida_zero` / `ida_uninit` | Expected for un-relocated slots / `0xFF`-filled NOBITS tail; hard mismatches are counted separately |
 | `verify_output.py` / `verify_json.py` fail | They verify `outputs_v8a/`; regenerate with `python tools/gen_static.py` first |

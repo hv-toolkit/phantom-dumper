@@ -75,11 +75,93 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   static). Every generated header carries a 5-line `// Conventions:` block
   after the two header lines explaining all four scopes. Applies to MAX, FFN
   v8a/v7a and CODM.
-- **Tests**: 24 offline unit tests — synthetic v23 stock/compact metadata,
+- **Emulator attach, APK/XAPK install and runtime dump** (`core/adb.py`,
+  `core/emulator.py`, `app.py` **Emulator** tab, `python -m core.emulator`):
+  - `core/adb.py`: ADB executable discovery (PATH, `ADB_PATH`,
+    `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `%LOCALAPPDATA%\Android\Sdk\platform-tools`,
+    LDPlayer / BlueStacks / MuMu / Nox / MEmu folders), `Adb` wrapper
+    (`devices`, `connect`, `shell`, `exec-out`, `pull`, `push`,
+    `install`/`install-multiple`), `parse_devices`, `parse_install_output`
+    and `INSTALL_FAILURE_HINTS`; `AdbError(message, hint, code, output)`.
+  - `core/emulator.py`: 32 deduped emulator endpoints across LDPlayer (8),
+    BlueStacks (6), MuMu (7), Nox (5), MEmu (5), Genymotion (2), Waydroid (1)
+    plus AVD serials from `adb devices -l`; discovery TCP-prechecks each port
+    before `adb connect`; device rows carry profile + state hint.
+  - Bundle install: `.xapk` / `.apkm` / `.apks` / `.apk` manifest reading
+    (`manifest.json`, `info.json`, split naming, AXML `AndroidManifest.xml`),
+    `select_splits()` — base first, ABI matching the device `abilist`
+    (native-bridge aware, `no_matching_abi` with ARM-translation hint), density
+    nearest the device (anydpi/nodpi always kept), `adb install-multiple -r -d`
+    with a single `-t` retry on `INSTALL_FAILED_TEST_ONLY` and a hint per
+    `INSTALL_FAILED_*` code; `launch_app()` (monkey, `--activity` override).
+  - Runtime dump `dump_runtime()` modes `auto` / `memory` / `installed`:
+    `memory` = root (`adb root` or `su`) + `AdbProcessMemory` over
+    `/proc/<pid>/maps` and `/proc/<pid>/mem` via `adb exec-out dd` → flat
+    patched ELF32/ELF64 + metadata; `installed` = `pm path` + pull splits into
+    a temp XAPK + `core.xapk.extract()` (no root); `auto` falls back from
+    memory to installed. `--pipeline` / **⚡ Runtime Dump + Full Pipeline**
+    runs `run_static_pipeline()` on the dumped pair (dump.cs, script.json,
+    stringliteral.json, il2cpp.h, full generic Offsets.hpp).
+  - **Auto-start the host emulator** (`emulator_programs`, `find_emulator`,
+    `_spawn`, `wait_for_device`, `start_emulator`, `ensure_device`,
+    `EmulatorSession.attach(auto_start=True)`): when no device is online the
+    dumper scans the host for installed launchers — LDPlayer (`dnplayer.exe`),
+    BlueStacks (`HD-Player.exe`), MuMu (`MuMuPlayer.exe` / `NemuPlayer.exe`),
+    Nox (`Nox.exe`), MEmu (`MEmu.exe`), Genymotion (`genymotion.exe` /
+    `player.exe`), Android AVD (`emulator.exe -avd <name>` from each `*.ini`
+    in the AVD home) and Waydroid (`waydroid session start`) under
+    `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%` and the
+    `C:`/`D:`/`E:` roots (plus `ANDROID_HOME`/`ANDROID_SDK_ROOT` and PATH) —
+    spawns the chosen launcher detached, then polls `adb devices` + the
+    profile's TCP endpoints until the device is online. New structured codes:
+    `emulator_not_installed` (nothing installed / explicit exe missing — hint
+    logged, then the regular `no_device` / `device_not_found` error),
+    `emulator_start_failed` (launcher exited early), `emulator_timeout`
+    (`--boot-wait`, default 90 s).
+  - Structured `EmulatorError(message, hint, code)`: `adb_missing`, `no_device`,
+    `device_not_found`, `device_offline`, `emulator_not_installed`,
+    `emulator_start_failed`, `emulator_timeout`, `root_denied`, `bundle_missing`,
+    `bad_bundle`, `bad_apk`, `no_matching_abi`, `no_package`, `not_installed`,
+    `not_running`, `no_image`, `no_metadata`, `launch_failed`, `bad_mode`.
+    GUI emulator jobs catch `AdbError`/`EmulatorError`/`XapkError` and show
+    message + `hint:` in the Emulator Log and `<job> failed — <code>` in the
+    status line, no traceback.
+  - GUI: new **Emulator** tab before **Auto Dump** (11 tabs; Auto Dump stays
+    the default): device combo + Scan/Info/**Start Emulator**, mode combo,
+    package + Launch, shared APK/XAPK row + Install, Runtime Dump + full
+    pipeline, Launch-before-dump checkbox, dedicated Emulator Log; Scan and
+    every attach action auto-start an installed emulator when no device is
+    online; runtime results update ELF/metadata paths and clear the engine
+    cache. Settings: `adb_path`, `emulator_exe`, `emulator_serial`,
+    `emulator_package` (19 keys).
+  - `core.memdump`: ELF32 support — `read_elf_info()` returns class/pointer
+    size for ELF32-LE and ELF64-LE (machines ARM / 386 / x86-64 / AArch64),
+    ELF32-aware `elf_soname`, `find_elf_image`, metadata scan step,
+    `_patch_flat_elf` ELF32 branch and `dump_elf_image`.
+  - `python -m core.emulator` CLI: `programs`, `doctor` (live host report),
+    `start [--profile --emu-exe --args --boot-wait --poll]`, `devices
+    [--start --profile --emu-exe --boot-wait]`, `info`, `install <archive>
+    [--launch]`, `launch <pkg> [--activity]`, `dump [--package --mode --out
+    --launch --wait --pipeline --va-base]`, `selftest [--verbose]`; attach
+    commands auto-start by default and accept `--no-start`, `--emu-exe`,
+    `--boot-wait`.
+  - `core.emulator._selftest`: 29 checks on in-memory fakes (no adb/emulator
+    required), including launcher find/start/not-installed/missing-exe/
+    early-exit/timeout, `ensure_device`, and `attach(auto_start=True)`.
+- **Tests**: 46 offline unit tests — synthetic v23 stock/compact metadata,
   field-offset precedence per version, generic `Offsets.hpp` builder
   (including `build_for()` taking the generic path on the MAX reference
   target, and struct-relative value-type offsets + conventions block),
-  IDA target manifest, dependency auto-install and pip-failure paths.
+  IDA target manifest, dependency auto-install and pip-failure paths,
+  settings example ↔ defaults parity, and 21 emulator tests (endpoint table,
+  discovery, attach error codes, root modes, maps/regions, ABIs/native bridge,
+  split classification/selection, AXML/APK/bundle manifests, install retries
+  and failures, launch, runtime dump memory ELF32 + auto→installed fallback,
+  runtime error codes, ELF32 memdump header/soname, host launcher discovery +
+  spawn/wait/error paths + `attach(auto_start=True)`). `app.py --selftest` is
+  now 51 checks (Emulator tab widgets, missing-adb error hint without traceback,
+  install-without-bundle clean error, Start Emulator missing-exe hint + start
+  UI render).
 
 ### Changed
 
@@ -88,7 +170,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
 - GUI header subtitle now reads `metadata v23–v31`.
 - Docs, tool README and PR/issue templates reflect the standalone pipeline
-  (24 offline tests, v23–v31 metadata, generic `Offsets.hpp`).
+  (46 offline tests, 51-check GUI selftest, 29-check emulator selftest,
+  v23–v31 metadata, generic `Offsets.hpp`, emulator attach/auto-start/install/
+  runtime dump, 11 tabs, 19 settings keys).
 
 ### Fixed
 

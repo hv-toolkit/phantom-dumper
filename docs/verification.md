@@ -1,16 +1,19 @@
 # Verification
 
 Everything in this file was run locally on 2026-12-20 and re-run on 2026-12-21
-after the standalone-pipeline and struct-relative value-type offset changes
-(Windows, Python 3.11.9, capstone 5.0.7) and is enforced by committed tests and
-CI where the required inputs are present in the repository.
+after the standalone-pipeline, struct-relative value-type offset and emulator
+attach / auto-start changes (Windows, Python 3.11.9, capstone 5.0.7) and is
+enforced by committed tests and CI where the required inputs are present in the
+repository.
 
 ## Gates at a glance
 
 | Gate | Command | Scope | Result |
 |------|---------|-------|--------|
-| GUI selftest | `python app.py --selftest` | 44 checks across the 10 tabs, workers, synthetic XAPK import, settings restore | **PASS — 44/44** |
-| Offline unit tests | `python -m unittest discover -s tests -v` | 24 tests, only git-tracked files + synthetic bundles | **OK (24/24)** |
+| GUI selftest | `python app.py --selftest` | 51 checks across the 11 tabs, workers, synthetic XAPK import, Emulator tab error paths, settings restore | **PASS — 51/51** |
+| Offline unit tests | `python -m unittest discover -s tests -v` | 46 tests, only git-tracked files + synthetic bundles | **OK (46/46)** |
+| Emulator selftest | `python -m core.emulator selftest` | 29 checks on in-memory fakes: endpoints, discovery, attach, root, install, launch, runtime dump, host launcher find/start/errors, attach auto-start | **29/29 passed** |
+| Emulator host probe (live) | `python -m core.emulator programs` / `doctor` | Real host scan (no fakes): launchers, adb candidates, devices | 2 launchers (MEmu, Android AVD `jiagu_x86`), 3 adb candidates (adb 1.0.41), 0 devices online |
 | Offset verifier | `python tools/verify_offsets.py` | Structural + locked size/counts/SHA-256 check of the generic `Offsets.hpp` | `bytes=30422272 lines=346433 CRLF=346433 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | Output verifier | `python tools/verify_output.py` | Structural checks over `outputs_v8a/dump.cs` | clean |
 | JSON verifier | `python tools/verify_json.py` | Schema + cross-file consistency of `script.json` / `stringliteral.json` | clean |
@@ -29,7 +32,7 @@ longer part of the repository. Their invariants are covered by
 `tests/test_repo.py` (legacy template row semantics, generic builder,
 `build_for()` path) and `tools/verify_offsets.py` (default locked header).
 
-## `app.py --selftest` — 44 checks
+## `app.py --selftest` — 51 checks
 
 Builds a real `App()`, drives workers through the same handlers the buttons
 use, and restores `settings.json` byte-for-byte (it snapshots the file before
@@ -42,7 +45,7 @@ removed afterwards.
 | Shell / header | 5 | Tab order equals `TAB_NAMES`; Auto Dump is the active tab; `● Attached` status; `CR3: 0x9FFA9000 \| IL2CPP: 0xA80AC000`; `Base 0xA80AC000` card |
 | Cards / controls | 5 | `.so Size` equals `fmt_mb(size)`; Metadata `✓ Dumped`; Status `✓ Pipeline Complete`; purple `⚡ Full Auto Pipeline` button; the three step buttons |
 | Profile / title / ABI / XAPK row / console | 5 | Profile is `Universal IL2CPP (auto)`; window title has no `MAX`; ABI list is `Auto / v8a 64-bit / v7a 32-bit`; XAPK buttons + `xapk_path` binding; console seed mentions Phantom Dumper + `● Attached` and no removed branding |
-| Tab selection | 10 | Each of the 10 tabs can be selected and reports the right index |
+| Tab selection | 11 | Each of the 11 tabs can be selected and reports the right index |
 | AOB Dumper | 1 | Scan `7F 45 4C 46` returns offset 0 |
 | InitBase Finder | 1 | RVA `0x7800B9C` derives GOT `0xA59CF10`, InitBase `0x0AAD4360`, StaticClass `+0xB8`, field `+0x58` |
 | Match Dump | 1 | `COW.MatchGame` layout contains `m_Match @ 0x90` |
@@ -52,17 +55,18 @@ removed afterwards.
 | VM Finder | 1 | `CR @ 0xA2BAD60`, `MR @ 0xA4397F0`, `341437 live` |
 | IDA bridge | 1 | Status output contains `[*] IDA export path:` (absent export is a clean state) |
 | Offset Dumper | 2 | Writes 30,422,272 B with SHA-256 `4b27d143…b656e3cd`; header says Phantom Dumper, `// Conventions:` block present, `InitBase = 0xAAD4360`, 40,714 type blocks / 264,978 field constants + 12 BASE constants |
-| Auto Dump steps 1–2 | 4 | `.so` copy name `libil2cpp_(0xA80AC000).so` and exact size; metadata copy `global-metadata_v31_(0xA80AC000).dat` and exact size; Metadata card flips to `✓ Dumped` |
+| Auto Dump steps 1–2 | 3 | `.so` copy name `libil2cpp_(0xA80AC000).so` and exact size; metadata copy `global-metadata_v31_(0xA80AC000).dat` and exact size; Metadata card flips to `✓ Dumped` |
 | XAPK import (synthetic) | 3 | Split bundle `com.dts.freefiremax` 2.135.1 (build 2135101) imports; log names `config.arm64_v8a.apk :: lib/arm64-v8a/libil2cpp.so` and `base.apk :: …/global-metadata.dat`; both ABIs extracted (`arm64-v8a` + `armeabi-v7a`) |
 | ABI selector | 1 | `v7a 32-bit` swaps to `armeabi-v7a/libil2cpp.so`, `v8a 64-bit` swaps to `arm64-v8a/libil2cpp.so`, `Auto` keeps the path |
 | Broken archive | 1 | `broken.xapk` fails cleanly with `XAPK import failed` in status and console |
+| Emulator tab | 6 | Widgets (`btn_emu_start`, `v_emu_exe`, mode `auto`) present; `emulator._selftest` 29/29; missing adb → `adb_missing` + `hint:` no traceback; install without bundle → clean error + hint; missing `emulator_exe` on Start → `emulator_not_installed` + hint, no traceback; `_ui_emu({"start": …})` renders `Started LDPlayer — 127.0.0.1:5555 online` |
 
 > **Requires the untracked input pair.** `input/libil2cpp.so` +
 > `input/global-metadata.dat` (Free Fire MAX 2.135.1 arm64-v8a) must be present,
 > because the selftest drives real workers against them. On a fresh clone, run
 > the offline unit tests instead.
 
-## Offline unit tests — 24 tests
+## Offline unit tests — 46 tests
 
 `tests/test_repo.py` uses only committed files and synthetic data, so CI runs
 it on a fresh checkout.
@@ -80,7 +84,8 @@ it on a fresh checkout.
 | `XapkTests` | `test_extract_synthetic_dual_abi_bundle` | Manifest fields, `kind` `XAPK`, preferred ABI `arm64-v8a`, both ABIs + preferred copy + metadata extracted byte-exact, SHA-256 per ABI, destination folder `com.dts.freefiremax_2.135.1`, no warnings |
 | | `test_extract_rejects_broken_archive` | Non-zip file raises `XapkError` |
 | `RepoHygieneTests` | `test_source_files_have_no_machine_specific_roots` | No `C:\Users\`, `Downloads\dumps` or account numbers in `app.py`, `core/*.py`, `tools/*.py` |
-| | `test_settings_example_is_relative_and_complete` | Exact 15 keys; path keys relative; `mode=Universal IL2CPP (auto)`, `abi=Auto` |
+| | `test_settings_example_is_relative_and_complete` | Exact 19 keys; path keys relative; `mode=Universal IL2CPP (auto)`, `abi=Auto`; `adb_path`/`emulator_exe`/`emulator_serial`/`emulator_package` empty |
+| | `test_default_settings_match_example` | `DEFAULT_SETTINGS` keys equal `settings.example.json`; `adb_path` + `emulator_exe` in `SETTING_PATH_KEYS`; 11 tabs ending in `Auto Dump` |
 | | `test_run_bat_is_repo_relative` | `cd /d "%~dp0"` + `python app.py %*` |
 | `OffsetsGenericTests` | `test_ident_and_comment_helpers` | Identifier sanitizer (spaces/`-` → `_`, leading digit, C++ keywords, empty → `x`) and comment normalizer (`None` → `?`) |
 | | `test_is_reference_target_gate` | Strict gate: CR `0xA2BAD60`, MR `0xA4397F0`, ptr 8, 45,107 type defs; each mismatch rejected |
@@ -93,6 +98,27 @@ it on a fresh checkout.
 | | `test_compact_profile_parses` | Synthetic v23 compact (`0x50` / `0x2A`, 10 B field/param, dual image ranges `(0,1)` + `(0,1)`) parses with `v23_profile=compact`, `validate()` clean |
 | `DepsTests` | `test_ensure_auto_installs_missing_module` | Missing module triggers `python -m pip install <spec>` once, then imports the module and returns it |
 | | `test_ensure_surfaces_pip_failure` | Non-zero pip exit raises `RuntimeError` naming the failed `pip install <spec>` instead of silently continuing |
+| `EmulatorTests` (21) | `test_emulator_selftest_passes` | `core.emulator._selftest()` returns 0 (29 checks) |
+| | `test_endpoint_table_is_deduped_and_ordered` | 32 unique endpoints, LDPlayer `127.0.0.1:5555` first, profiles cover all 8 emulators |
+| | `test_parse_devices_describe_and_format` | `adb devices -l` parsing, profile inference from serial/model, `format_device` label + state hint |
+| | `test_discover_probes_tcp_and_connects` | TCP pre-check gates `adb connect`; dead ports are never connected; connected rows are re-listed |
+| | `test_attach_error_codes` | `no_device`, `device_not_found`, `device_offline`/`unauthorized` hints |
+| | `test_root_modes_and_denial` | `adb root`, `su -c` fallback, `root_denied` when neither works |
+| | `test_find_adb_missing_has_hint` | Missing adb raises `AdbError(code="adb_missing")` with a hint; candidate discovery ordering |
+| | `test_maps_modules_and_regions` | `/proc/pid/maps` parse, `libil2cpp.so` module base, region filter (base.apk + anon kept, `.so`/system dropped) |
+| | `test_props_abis_and_native_bridge` | `getprop` parse, ABI list, native-bridge detection (ARM ABIs usable on x86) |
+| | `test_classify_split_variants` | Split classification: base / config / ABI / density |
+| | `test_select_splits_density_and_fallbacks` | ABI + nearest-density split selection; `no_matching_abi` on mismatch |
+| | `test_axml_manifest_and_apk_package` | Binary AXML `AndroidManifest.xml` parse → package, versionName, versionCode |
+| | `test_read_bundle_manifest_kinds` | XAPK `manifest.json`, APKM `info.json`, APKS, plain APK manifests |
+| | `test_install_bundle_selects_splits_and_launches` | `adb install-multiple -r -d` with selected splits; package/version returned; `--launch` path |
+| | `test_install_retries_test_only_with_t_and_surfaces_failures` | `INSTALL_FAILED_TEST_ONLY` retried once with `-t`; other `INSTALL_FAILED_*` → `EmulatorError` with hint |
+| | `test_runtime_dump_memory_elf32_and_installed_fallback` | Memory dump via `exec-out dd` → flat ELF32 + metadata; `auto` falls back to installed ELF64 splits; `memory` never falls back |
+| | `test_runtime_dump_error_codes` | `bad_mode`, `not_installed`, `not_running`, `no_image`, `no_metadata` |
+| | `test_emulator_programs_detects_sdk_avd_and_find_picks` | Fake SDK AVD home → `emulator.exe -avd Test_AVD`; `find_emulator` exact → substring → first, missing → `None` |
+| | `test_start_emulator_spawns_and_waits` | Detached spawn, polling until online, AVD args, explicit exe + extra args, reported seconds/pid/serial |
+| | `test_start_emulator_errors_and_attach_auto_start` | `emulator_not_installed` (+hint, profile + installed list), missing explicit exe, `emulator_start_failed`, `emulator_timeout`, `ensure_device(auto_start=False)` → `None`, `attach(auto_start=True)` boots + attaches, no-launcher fallback logs hint and raises `no_device` |
+| | `test_memdump_reads_elf32_header_and_soname` | ELF32-LE header class/ptr size/machine + `DT_SONAME` extraction |
 
 ## Locked hashes
 
@@ -101,7 +127,7 @@ it on a fresh checkout.
 | File | Bytes | SHA-256 |
 |------|------:|---------|
 | `tools/templates/Offsets.hpp` | 47,736 | `05906a4a12c28757dc4e23f65bb79f661d64d121043231d3c5806bec4956cc61` |
-| `settings.example.json` | 556 | `0b6c905dcb5c30af8680aadcad267866bcf9031300f13b8c299dca593863ba76` |
+| `settings.example.json` | 647 | `88bae32390741d3286bddc65366796d20e18e1cbd77e5599c1f858437b0faf88` |
 | `ida/ida_export.json` | 18,539 | `7fa6774c78143739f1a97479059f2810f3ae4fdb766f2681ce4bf0931451520d` |
 | `ida/ida_export.txt` | 7,407 | `6d214cfc4cfd140b5fb03c28425ccd0cbfeffe8ae5c0ba815a013d526908f6fd` |
 | `docs/assets/gui-auto-dump.png` | 88,765 | `49ec731aa6311c484b8ec51335bee1ea35698d0d71cf211355fbc7795a6a3ca7` |
@@ -217,6 +243,7 @@ steps below.
 | tkinter | bundled with Python 3.11.9 (Windows) |
 | IDA Pro | 9.4 (IDA export / crosscheck) |
 | Frida (runtime captures) | 16.7.19 (python) + remote frida-server |
+| Android platform-tools (emulator probe) | adb 1.0.41 (`Google.PlatformTools` WinGet package) |
 | Git | 2.56.1.windows.2 |
 
 ## Reproducing the baseline locally
@@ -227,7 +254,7 @@ steps below.
 2. Place the Free Fire MAX 2.135.1 pair at `input/libil2cpp.so` and
    `input/global-metadata.dat` (hashes above). For the FFN sets, place the
    decoded pair under `input_ff/` as listed in the target-input table.
-3. `python -m unittest discover -s tests -v` → 24 tests OK.
+3. `python -m unittest discover -s tests -v` → 46 tests OK; `python -m core.emulator selftest` → 29/29 passed (both run offline on fakes).
 4. `python tools/gen_static.py` → regenerates the static set in `outputs_v8a/`
    (full generic `Offsets.hpp` for the MAX pair, label `Free Fire MAX 2.135.1
    (v8a / 64-bit)`); `python tools/build_offsets.py` → rebuilds the same generic
@@ -238,17 +265,28 @@ steps below.
    - `python tools/gen_static.py input_codm/arm64-v8a/libunity.so input_codm/global-metadata.dat outputs_codm 0 "CODM (metadata v23 / 64-bit)"`
    - `python tools/probe.py input_codm/arm64-v8a/libunity.so input_codm/global-metadata.dat` → CR `0xFCC1938`, MR `0xFCC19E0`.
 6. Re-hash the files against the tables above.
-7. `python app.py --selftest` → `[selftest] PASS — all checks green` (needs a
-   desktop session for tkinter).
+7. `python app.py --selftest` → `[selftest] PASS — all checks green`
+   (51 checks; needs a desktop session for tkinter).
 8. Optional: `python -m core.memdump selftest`, `python -m core.ida_bridge
    crosscheck`, and `python tools/verify_json.py outputs_codm
    input_codm/arm64-v8a/libunity.so`.
+9. Optional live emulator probe (real host, no fakes): `python -m core.emulator
+   programs`, `python -m core.emulator doctor`, then `python -m core.emulator
+   start --profile LDPlayer` (or `--emu-exe <path>`) and `python -m core.emulator
+   devices`.
 
 ## Known limits
 
 - The GUI selftest requires a desktop display; headless Linux CI can only run
   the unit tests and byte-compile.
-- `core.memdump` live attach is Windows + ELF64/AArch64-oriented.
+- `core.memdump` live attach is Windows-oriented (`ReadProcessMemory`); the
+  emulator runtime dump (`core.emulator` `mode=memory`) is the cross-platform
+  live path and handles ELF32 + ELF64.
+- Emulator auto-start and the unit/selftest suites use injected spawn/list/clock
+  hooks and in-memory ADB doubles, so they pass with no emulator installed; the
+  live host path is `python -m core.emulator programs` / `doctor` / `start`.
+  The selftest count is printed as 52 `[ok]` lines because the nested emulator
+  selftest prints its own summary line (51 app checks + 1 nested line).
 - `ida/ida_export.json` reflects one IDA session for the MAX v8a build; the
   probe addresses in `tools/ida_export.py` and `core/ida_bridge.py` default to
   that build. For other targets write `ida/ida_targets.json` with
