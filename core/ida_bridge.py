@@ -53,6 +53,43 @@ def _int(v, default=None):
         return default
 
 
+TARGET_LABELS = ("COW.GameFacade::GetLocalPlayerUserID",
+                 "COW.GameFacade::CurrentLocalPlayerID")
+
+
+def build_targets_manifest(ic) -> dict:
+    """Targets/probes for tools/ida_export.py on the loaded image: method
+    labels that resolve in this metadata plus registration and InitBase
+    addresses (InitBase only when the derive chain resolves)."""
+    from . import finders
+    probes = []
+    targets = {}
+    for v in (getattr(ic, "cr", None), getattr(ic, "mr", None)):
+        if v:
+            probes.append(int(v))
+    for label in TARGET_LABELS:
+        try:
+            m = finders.resolve_method(ic, label)
+        except Exception:
+            m = None
+        if m and m.get("rva"):
+            targets[label] = int(m["rva"])
+            if label == "COW.GameFacade::GetLocalPlayerUserID":
+                res = finders.derive_initbase(ic.e, m["rva"])
+                if res.get("ok") and res.get("initbase"):
+                    ib = int(res["initbase"])
+                    probes.extend([ib, ib + 8, ib + 16])
+                    if res.get("slot"):
+                        probes.append(int(res["slot"]))
+    seen = set()
+    out = []
+    for p in probes:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return {"targets": targets, "probes": out}
+
+
 def export_status(path: str = DEFAULT_EXPORT) -> dict:
     """File presence + basic metadata for the IDA export (never raises)."""
     st = {"path": path, "exists": os.path.isfile(path), "size": 0, "mtime": 0,
@@ -111,14 +148,16 @@ def summarize(export: dict) -> dict:
 
 
 def _reloc_bytes(elf, addr: int, size: int = 16) -> bytes:
-    """16-byte read with R_AARCH64_RELATIVE relocations applied (8-byte words).
-    elf.read() returns raw on-disk bytes (0 in every reloc slot); IDA shows the
-    loader-relocated pointers, so the byte compare must use u64()."""
+    """16-byte read with RELATIVE relocations applied (pointer-sized words:
+    8-byte on ELF64, 4-byte on ELF32). elf.read() returns raw on-disk bytes
+    (0 in every reloc slot); IDA shows the loader-relocated pointers, so the
+    byte compare must use ptr()."""
     if elf.vaddr_to_offset(addr) is None:
         return b""
+    ps = int(getattr(elf, "ptr_size", 8) or 8)
     out = bytearray()
     while len(out) < size:
-        out += int(elf.u64(addr + len(out))).to_bytes(8, "little")
+        out += int(elf.ptr(addr + len(out))).to_bytes(ps, "little")
     return bytes(out[:size])
 
 
@@ -130,17 +169,36 @@ def _in_zerofill(elf, addr: int) -> bool:
     return False
 
 
+def _is_reference(ic) -> bool:
+    return (ic is not None
+            and int(getattr(ic, "cr", 0) or 0) == 0xA2BAD60
+            and int(getattr(ic, "mr", 0) or 0) == 0xA4397F0)
+
+
 def crosscheck(export: dict, elf, md=None, ic=None) -> dict:
-    """Compare IDA's probe qwords / target function addresses against ours."""
+    """Compare IDA's probe qwords / target function addresses against ours.
+    A MAX v8a reference export is checked strictly (fixed probe list, known
+    targets, InitBase chain tokens); any other export is checked against the
+    probes it carries and method names resolved in the loaded metadata."""
+    strict = _is_reference(ic)
     rows = []
     matches = mismatches = zeros = uninit = 0
     probes = export.get("probe_addrs") or {}
     probe_low = {str(k).lower(): v for k, v in probes.items()}
-    for addr in PROBE_ADDRS:
+    if strict:
+        probe_addrs = list(PROBE_ADDRS)
+    else:
+        probe_addrs = []
+        for k in probes:
+            v = _int(k)
+            if v is not None and v not in probe_addrs:
+                probe_addrs.append(v)
+        probe_addrs.sort()
+    for addr in probe_addrs:
         key = "0x%x" % addr
         ent = probe_low.get(key) or {}
         ida_q = _int(ent.get("qword"))
-        local_q = elf.u64(addr)
+        local_q = elf.ptr(addr)
         raw_hex = (elf.read(addr, 16) or b"").hex()
         view_hex = _reloc_bytes(elf, addr, 16).hex()
         ida_hex = (ent.get("bytes") or "").lower()
@@ -168,7 +226,7 @@ def crosscheck(export: dict, elf, md=None, ic=None) -> dict:
     imagebase = _int(export.get("imagebase"), 0) or 0
     targets = export.get("targets") or {}
     for label, t in targets.items():
-        expected = KNOWN_TARGETS.get(label)
+        expected = KNOWN_TARGETS.get(label) if strict else None
         if expected is None and ic is not None:
             try:
                 from . import finders
@@ -195,20 +253,22 @@ def crosscheck(export: dict, elf, md=None, ic=None) -> dict:
                      "insns": len(t.get("disasm") or []),
                      "calls": len(t.get("calls") or []),
                      "pseudocode": bool(t.get("pseudocode"))})
-    # IDA target coverage: every known target must be present in the export
-    missing_targets = [k for k in KNOWN_TARGETS if k not in targets]
+    # IDA target coverage: every known MAX target must be present in a
+    # reference export (other targets only verify what the export carries)
+    missing_targets = [k for k in KNOWN_TARGETS if k not in targets] if strict else []
     for label in missing_targets:
         rows.append({"kind": "target", "name": label, "status": "missing",
                      "ida": None, "local": KNOWN_TARGETS[label]})
         mismatches += 1
     # IDA disassembly evidence for the InitBase chain (the load-bearing claim)
     chain = []
-    for label, tokens in CHAIN_TOKENS.items():
-        t = targets.get(label) or {}
-        blob = "\n".join(t.get("disasm") or [])
-        for tok, what in tokens:
-            chain.append({"target": label, "token": tok, "what": what,
-                          "found": tok in blob})
+    if strict:
+        for label, tokens in CHAIN_TOKENS.items():
+            t = targets.get(label) or {}
+            blob = "\n".join(t.get("disasm") or [])
+            for tok, what in tokens:
+                chain.append({"target": label, "token": tok, "what": what,
+                              "found": tok in blob})
     chain_missing = [c for c in chain if not c["found"]]
     return {"rows": rows, "matches": matches, "mismatches": mismatches,
             "ida_zero": zeros, "ida_uninit": uninit,
@@ -322,13 +382,31 @@ def _main(argv=None):
         from .elf import Elf64
         from .metadata import Metadata
         from .il2cpp import Il2Cpp
-        e = Elf64(os.path.join(ROOT, "input", "libil2cpp.so"))
-        md = Metadata(os.path.join(ROOT, "input", "global-metadata.dat"))
+        so = args[1] if len(args) > 1 else os.path.join(ROOT, "input", "libil2cpp.so")
+        md_p = args[2] if len(args) > 2 else os.path.join(ROOT, "input", "global-metadata.dat")
+        e = Elf64(so)
+        md = Metadata(md_p)
         ic = Il2Cpp(e, md)
         res = crosscheck(data, e, md, ic)
         print(format_crosscheck(res))
         return 0 if res["ok"] else 1
-    print("usage: python -m core.ida_bridge status|summary|pull [timeout]|crosscheck")
+    if cmd == "manifest":
+        so = args[1] if len(args) > 1 else os.path.join(ROOT, "input", "libil2cpp.so")
+        md_p = args[2] if len(args) > 2 else os.path.join(ROOT, "input", "global-metadata.dat")
+        out = args[3] if len(args) > 3 else os.path.join(DEFAULT_EXPORT_DIR, "ida_targets.json")
+        from .elf import Elf64
+        from .metadata import Metadata
+        from .il2cpp import Il2Cpp
+        e = Elf64(so)
+        md = Metadata(md_p)
+        ic = Il2Cpp(e, md)
+        man = build_targets_manifest(ic)
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        with open(out, "w", encoding="utf-8") as fh:
+            json.dump(man, fh, indent=1)
+        print("wrote %s: %d targets, %d probes" % (out, len(man["targets"]), len(man["probes"])))
+        return 0
+    print("usage: python -m core.ida_bridge status|summary|pull [timeout]|crosscheck [so] [global-metadata.dat]|manifest [so] [global-metadata.dat] [out]")
     return 2
 
 

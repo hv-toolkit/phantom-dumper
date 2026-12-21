@@ -48,6 +48,7 @@ _STATIC = 0x10
 _LITERAL = 0x40
 _INTERFACE = 0x20
 _VALUETYPE_BIT = 0x80000000
+_V23_XOR = 0x9E9E9E9E
 
 NONE_INDEX = 0xFFFFFFFF
 
@@ -67,9 +68,16 @@ def ctx_key(ctx):
 class Layout:
     """Reconstructs IL2CPP type layouts from metadata + generic tables."""
 
-    def __init__(self, elf, md, mr=0xA4397F0):
+    def __init__(self, elf, md, mr=None):
         self.e = elf
         self.md = md
+        if mr is None:
+            from . import finders
+            found = finders.find_metadata_registration(elf, md)
+            if not found:
+                raise RuntimeError("Il2CppMetadataRegistration not found in %s"
+                                   % getattr(elf, "path", "?"))
+            mr = found[0]["va"]
         self.MR = mr
         self.ps = ps = int(getattr(elf, "ptr_size", 8) or 8)
         self.header = 2 * ps  # Il2CppObject { klass, monitor }
@@ -85,7 +93,12 @@ class Layout:
         self.type_count = elf.u32(mr + 6 * ps)
         self.ptr_ty = elf.ptr(mr + 7 * ps)
         self.field_offsets_ptr = elf.ptr(mr + 11 * ps)
-        self.sizes_ptr = elf.ptr(elf.ptr(mr + 13 * ps))
+        # typeDefinitionsSizes is an array of row pointers on every supported
+        # metadata version (v23..v31); early v23 rows are contiguous, later or
+        # protected builds scatter them, so always resolve the per-type slot.
+        self.sizes_table = elf.ptr(mr + 13 * ps)
+        self.sizes_ptr = (elf.ptr(self.sizes_table)
+                          if self.sizes_table and elf.contains_vaddr(self.sizes_table) else 0)
 
         self._td = md.type_defs
         self._gc = md.generic_containers
@@ -97,6 +110,9 @@ class Layout:
         self._cls_memo = {}
         self._gen_memo = {}
         self._name = {}
+        self._clean_cache = {}
+        self._raw_fo_cache = {}
+        self._tp_to_slot = None
 
     # ------------------------------------------------------------------ reads
     def name(self, ti: int) -> str:
@@ -106,8 +122,38 @@ class Layout:
             self._name[ti] = got
         return got
 
+    def _sizes_ok(self, ti: int, r) -> bool:
+        """Plausible sizes row: small non-negative instance/static/thread
+        sizes, and a native size that is -1 (not blittable) or small
+        non-negative (marshaling size). On a value type the managed size is
+        instance_size - header, which need not equal native_size (System.Boolean
+        is 17 bytes boxed with native_size 4). Decoys read as huge negative
+        XOR filler and never pass; the zero row is the placeholder of generic
+        definitions."""
+        inst, nat, st, th = r
+        if not (0 <= inst < 0x4000000 and 0 <= st < 0x4000000 and 0 <= th < 0x4000000):
+            return False
+        return nat == -1 or 0 <= nat < 0x4000000
+
     def sizes_raw(self, ti: int):
-        b = self.e.read(self.sizes_ptr + ti * 16, 16)
+        """(instance, native, static, thread) row from typeDefinitionsSizes.
+        On v23 the row pointer lands in one of two zones mirroring the type
+        slot zone rule: mixed chains (column < 0x4000) keep the true row at
+        the row-shuffled address with every u32 XOR-masked by 0x9E9E9E9E; pos
+        chains (column >= 0x4000) store the row plainly at the pointer."""
+        e, ps = self.e, self.ps
+        if self.sizes_table and e.contains_vaddr(self.sizes_table):
+            p = e.ptr(self.sizes_table + ti * ps)
+        else:
+            p = self.sizes_ptr + ti * 16
+        if not p or not e.contains_vaddr(p):
+            return (0, 0, 0, 0)
+        if getattr(self.md, "version", 0) <= 24:
+            vals = self._v23_read_row(p, 4)
+            if vals is None:
+                return (0, 0, 0, 0)
+            return tuple(v - 0x100000000 if v & 0x80000000 else v for v in vals)
+        b = e.read(p, 16)
         if len(b) != 16:
             return (0, 0, 0, 0)
         return struct.unpack("<4i", b)
@@ -115,33 +161,225 @@ class Layout:
     def field_offsets_raw_ptr(self, ti: int) -> int:
         return self.e.ptr(self.field_offsets_ptr + ti * self.ps)
 
+    def _v23_field_row_ok(self, fields, vals, row) -> bool:
+        """Semantic gate for a v23 fieldOffsets candidate row: literal slots
+        carry no storage, statics stay inside the static block (0xFFFFFFFF is
+        the thread-static sentinel), instance fields inside the object and
+        every field's shape fits its block (both blocks include their header)."""
+        inst, _nat, stat, _th = row
+        hdr = self.header
+        for j, (attrs, sh) in enumerate(fields):
+            v = vals[j]
+            if attrs & _LITERAL:
+                continue
+            if attrs & _STATIC:
+                if v == 0xFFFFFFFF:
+                    continue
+                if v >= 0x1000000 or stat == 0 or v >= stat:
+                    return False
+                if sh is not None and v + sh[0] > stat:
+                    return False
+                continue
+            if v >= 0x1000000 or not (hdr <= v < inst):
+                return False
+            if sh is not None and v + sh[0] > inst:
+                return False
+        return True
+
     def raw_field_offsets(self, ti: int):
-        """fieldOffsets row from the registration table, or None if missing/corrupt.
-        Any entry >= 16 MB is never a real field offset (decoy filler or XOR'd
-        ASCII text), so the row is rejected and the layout engine rebuilds it."""
-        p = self.field_offsets_raw_ptr(ti)
+        """fieldOffsets row from the registration table, or None if missing,
+        corrupt or (v23) semantically inconsistent with the metadata. On v23
+        the row pointer carries the zone encoding (mixed: row-shuffled + XOR
+        0x9E9E9E9E per word; pos: plain) and the decoded row is validated
+        against field attributes, the clean sizes row and field shapes."""
+        if ti in self._raw_fo_cache:
+            return self._raw_fo_cache[ti]
+        self._raw_fo_cache[ti] = None  # reentrancy guard for shape resolution
+        res = None
         fc = self._td[ti]["field_count"]
-        if not (p and fc and self.e.contains_vaddr(p)):
-            return None
-        b = self.e.read(p, fc * 4)
-        if len(b) != fc * 4:
-            return None
-        vals = list(struct.unpack("<%dI" % fc, b))
-        if any(v >= 0x1000000 for v in vals):
-            return None
-        return vals
+        p = self.field_offsets_raw_ptr(ti)
+        if p and fc and self.e.contains_vaddr(p):
+            if getattr(self.md, "version", 0) <= 24:
+                row = self.clean_row(ti)
+                vals = self._v23_read_row(p, fc)
+                if row is not None and vals is not None:
+                    td = self._td[ti]
+                    fields = []
+                    for j in range(fc):
+                        f = self.md.fields[td["fieldStart"] + j]
+                        data, bits = self.tinfo(f["typeIndex"])
+                        attrs = bits & 0xFFFF
+                        sh = None if (attrs & _LITERAL) else self.shape_from_raw(data, bits, None)
+                        fields.append((attrs, sh))
+                    if self._v23_field_row_ok(fields, vals, row):
+                        res = vals
+            else:
+                b = self.e.read(p, fc * 4)
+                if len(b) == fc * 4:
+                    vals = list(struct.unpack("<%dI" % fc, b))
+                    if not any(v >= 0x1000000 for v in vals):
+                        res = vals
+        self._raw_fo_cache[ti] = res
+        return res
 
     def clean_row(self, ti: int):
         """(instance, native, static, thread) sizes row if it passed the sanity
-        gate, else None. Decoy rows carry XOR-looking filler / negative natives."""
+        gate, else None. For v23 the row pointer is zone-decoded first."""
+        if ti in self._clean_cache:
+            return self._clean_cache[ti]
         r = self.sizes_raw(ti)
-        if self.is_valuetype(ti):
-            ok = (1 <= r[1] < 0x4000000 and r[0] == self.header + r[1]
-                  and 0 <= r[2] < 0x4000000 and 0 <= r[3] < 0x4000000)
+        res = r if self._sizes_ok(ti, r) else None
+        self._clean_cache[ti] = res
+        return res
+
+    # Il2CppTypeEnum values that actually occur in metadata. 0x17 and 0x1A are
+    # unassigned holes: a record decoding to them is a decoy, not a type.
+    _V23_KINDS = frozenset(
+        list(range(0x01, 0x0F)) + [
+            0x0F, 0x10, 0x11, 0x12, 0x13, 0x14,
+            0x15, 0x16, 0x18, 0x19, 0x1B, 0x1C, 0x1D, 0x1E,
+        ]
+    )
+    # Kinds whose `data` is a mapped virtual address (element type / class).
+    _V23_PTR_KINDS = frozenset((0x0F, 0x10, 0x14, 0x15, 0x1D))
+
+    def _v23_record_ok(self, data: int, bits: int) -> bool:
+        """Decoded v23 Il2CppType sanity: assigned kind, and a payload that
+        matches what that kind stores.
+
+        The protector's decoy slots hold a packed stream of descending typedef
+        indices. Read as a 64-bit `data` that stream's high half is non-zero,
+        so the typedef bound rejects it; the true record lives at ptr+0x10000.
+        Primitive kinds carry a typedef index in `data` on this build, so they
+        get the same bound as CLASS/VALUETYPE rather than a free pass — the
+        free pass is what let decoys resolve as R4/U4 with junk payloads."""
+        kind = (bits >> 16) & 0xFF
+        if kind not in self._V23_KINDS:
+            return False
+        if kind in (0x11, 0x12):
+            return 0 <= data < len(self._td)
+        if kind in self._V23_PTR_KINDS:
+            return 0 < data < (1 << 32) and self.e.contains_vaddr(data)
+        if kind in (0x13, 0x1E):  # VAR / MVAR -> generic parameter index
+            return 0 <= data < len(self._gp)
+        if kind == 0x1B:  # FNPTR -> method index
+            return 0 <= data < len(self.md.methods)
+        if kind == 0x16:  # TYPEDBYREF carries no payload
+            return True
+        return 0 <= data < len(self._td)
+
+    @staticmethod
+    def _v23_shuffle_addr(addr: int) -> int:
+        """Map a v23 mixed-chain slot pointer to the row-shuffled address
+        holding its true Il2CppType record: rows r with r%8 in {0,2,5,6,7}
+        move by {-6,+3,+1,+1,+1}; rows 1,3,4 are fixed points. The column is
+        preserved."""
+        row = addr >> 16
+        m = row & 7
+        if m == 0:
+            delta = -6
+        elif m == 2:
+            delta = 3
+        elif m in (5, 6, 7):
+            delta = 1
         else:
-            ok = (r[1] == -1 and 0 <= r[0] < 0x4000000
-                  and 0 <= r[2] < 0x4000000 and 0 <= r[3] < 0x4000000)
-        return r if ok else None
+            delta = 0
+        return ((row + delta) << 16) | (addr & 0xFFFF)
+
+    def _v23_read_row(self, addr: int, nwords: int):
+        """Decode an nwords u32 row behind a v23 sizes/fieldOffsets pointer.
+        The rule is per word: a word whose column (addr & 0xFFFF) is < 0x4000
+        sits in a mixed chain — stored at the row-shuffled address of that
+        word, XOR 0x9E9E9E9E; a word at column >= 0x4000 sits in a pos chain
+        stored plainly at its own address. Rows near a zone boundary can mix
+        both encodings word-by-word. Returns unsigned u32 words, or None."""
+        e = self.e
+        if not addr or nwords <= 0 or not e.contains_vaddr(addr):
+            return None
+        out = []
+        for k in range(nwords):
+            a = addr + 4 * k
+            if (a & 0xFFFF) < 0x4000:
+                pa = self._v23_shuffle_addr(a)
+                if not e.contains_vaddr(pa):
+                    return None
+                out.append(e.u32(pa) ^ _V23_XOR)
+            else:
+                if not e.contains_vaddr(a):
+                    return None
+                out.append(e.u32(a))
+        return out
+
+    def _v23_record_at(self, tp: int):
+        """Resolve a v23 type-table slot pointer to its true (data, bits).
+
+        Slot pointers partition by their address bits into three zones:
+        block1 (addr & 0xF == 8) and pos chains (column >= 0x4000) store the
+        record plainly in place with RELATIVE relocations on `data`; mixed
+        chains (column < 0x4000) store the true record at the row-shuffled
+        address, XOR-masked with 0x9E9E9E9E on both `data` and `bits`. The
+        encodings cannot collide: XOR maps every valid kind byte into
+        0x80..0x9F, outside the assigned Il2CppTypeEnum range."""
+        e, ps = self.e, self.ps
+        if not tp or not e.contains_vaddr(tp):
+            return (0, 0)
+        if (tp & 0xF) == 8 or (tp & 0xFFFF) >= 0x4000:
+            return (e.uptr(tp), e.u32(tp + ps))
+        sh = self._v23_shuffle_addr(tp)
+        b = e.read(sh, ps + 4)
+        if len(b) != ps + 4:
+            return (0, 0)
+        if ps == 8:
+            raw_d = struct.unpack_from("<Q", b, 0)[0]
+            bits = struct.unpack_from("<I", b, 8)[0]
+            mask = _V23_XOR | (_V23_XOR << 32)
+        else:
+            raw_d = struct.unpack_from("<I", b, 0)[0]
+            bits = struct.unpack_from("<I", b, 4)[0]
+            mask = _V23_XOR
+        return (raw_d ^ mask, bits ^ _V23_XOR)
+
+    def _tinfo_v23(self, tp: int):
+        """Decode an arbitrary v23 Il2CppType record pointer not present in
+        the slot table (generic-instantiation argument pointers). Plain and
+        XOR encodings at the same address are mutually exclusive under the
+        kind gate, so try plain then XOR-masked."""
+        e, ps = self.e, self.ps
+        if not tp or not e.contains_vaddr(tp):
+            return (0, 0)
+        d = e.uptr(tp)
+        bits = e.u32(tp + ps)
+        if self._v23_record_ok(d, bits):
+            return (d, bits)
+        b = e.read(tp, ps + 4)
+        if len(b) != ps + 4:
+            return (0, 0)
+        if ps == 8:
+            raw_d = struct.unpack_from("<Q", b, 0)[0]
+            mask = _V23_XOR | (_V23_XOR << 32)
+        else:
+            raw_d = struct.unpack_from("<I", b, 0)[0]
+            mask = _V23_XOR
+        xd = raw_d ^ mask
+        xb = bits ^ _V23_XOR
+        if self._v23_record_ok(xd, xb):
+            return (xd, xb)
+        return (0, 0)
+
+    def _slot_for_tp(self, addr: int):
+        """Type-table slot whose pointer value equals `addr` (slot pointers are
+        a bijection on v23), so record references resolve with slot role."""
+        if self._tp_to_slot is None:
+            m = {}
+            e, ps = self.e, self.ps
+            base = self.ptr_ty
+            if base and e.contains_vaddr(base):
+                for s in range(self.type_count):
+                    p = e.ptr(base + s * ps)
+                    if p:
+                        m.setdefault(p, s)
+            self._tp_to_slot = m
+        return self._tp_to_slot.get(addr)
 
     def tinfo(self, tidx: int):
         """(data, bits) of an Il2CppType by its metadata typeIndex."""
@@ -149,7 +387,12 @@ class Layout:
             return self._tcache[tidx]
         if 0 <= tidx < self.type_count:
             tp = self.e.ptr(self.ptr_ty + tidx * self.ps)
-            got = (self.e.ptr(tp), self.e.u32(tp + self.ps)) if tp else (0, 0)
+            if not tp:
+                got = (0, 0)
+            elif getattr(self.md, "version", 0) <= 24:
+                got = self._v23_record_at(tp)
+            else:
+                got = (self.e.ptr(tp), self.e.u32(tp + self.ps))
         else:
             got = (0, 0)
         self._tcache[tidx] = got
@@ -160,14 +403,29 @@ class Layout:
         return (bits >> 16) & 0xFF, data, bits & 0xFFFF, bits
 
     def read_type(self, addr: int):
+        """(data, bits) of an Il2CppType record pointer. On v23 a pointer can
+        be one of the type-table slot values (generic-instantiation args do
+        this); those resolve through the slot zone map, anything else decodes
+        the record at its own address (plain or XOR-masked)."""
+        if getattr(self.md, "version", 0) <= 24:
+            slot = self._slot_for_tp(addr)
+            if slot is not None:
+                return self.tinfo(slot)
+            return self._tinfo_v23(addr)
         return self.e.ptr(addr), self.e.u32(addr + self.ps)
 
     # ------------------------------------------------------------------ flags
     def is_valuetype(self, ti: int) -> bool:
         got = self._vt_flag.get(ti)
         if got is None:
-            bits = self.tinfo(self._td[ti]["byvalTypeIndex"])[1]
-            got = bool(bits & _VALUETYPE_BIT)
+            td = self._td[ti]
+            if getattr(self.md, "version", 0) <= 24:
+                # v23: bitfield bit0 is the authoritative valuetype flag
+                # (byval Il2CppType may be XOR-masked or opaque)
+                got = bool(td.get("bitfield", 0) & 1)
+            else:
+                bits = self.tinfo(td["byvalTypeIndex"])[1]
+                got = bool(bits & _VALUETYPE_BIT)
             self._vt_flag[ti] = got
         return got
 
@@ -209,16 +467,30 @@ class Layout:
     # ------------------------------------------------------------------ shapes
     def shape_from_raw(self, data: int, bits: int, ctx=None):
         """(byte_size, alignment) for a field of this raw Il2CppType."""
+        if bits & 0x40000000:  # byref parameter/return: always one pointer
+            return (self.ps, self.ps)
         ty = (bits >> 16) & 0xFF
         if ty == 0x11:  # VALUETYPE typedef
             return self.vt_shape(data, ctx)
-        if ty == 0x13:  # VAR
+        if ty == 0x13 or ty == 0x1E:  # VAR / MVAR
             if ctx and data in ctx:
                 return ctx[data]
-            return None
+            # A generic parameter outside any supplied instantiation context:
+            # il2cpp lays unbound type parameters as pointer-sized slots (the
+            # same convention default_ctx uses for generic definitions). This
+            # also covers fields whose typeIndex points at a method-level MVAR
+            # record inside a concrete class, which metadata does contain.
+            return (self.ps, self.ps)
         if ty == 0x15:  # GENERICINST
             if bits & _VALUETYPE_BIT:
                 return self.geninst_vt_shape(data, ctx)
+            if getattr(self.md, "version", 0) <= 24:
+                # v23 field records do not carry the valuetype flag on the
+                # instantiation; the generic definition's bitfield is
+                # authoritative (Nullable<T> is a struct, not a pointer).
+                parts = self._gen_parts(data)
+                if parts is not None and parts[1]:
+                    return self.geninst_vt_shape(data, ctx)
             return (self.ps, self.ps)
         return self._prim.get(ty)
 
@@ -324,7 +596,12 @@ class Layout:
             al = self._field_max_align(ti, ctx)
             if al is None:
                 al = 1
-            return (row[1], al)
+            # boxed instance_size = header + managed size; native_size is the
+            # marshaling size and may differ (Boolean: 1 byte boxed, 4 native)
+            size = row[0] - self.header
+            if size < 1:
+                size = row[1] if 1 <= row[1] < 0x4000000 else 1
+            return (size, al)
 
         # Decoy sizes row: a clean fieldOffsets row still reveals the true extent
         # (explicit unions like ProtoBuf.DiscriminatedUnion32/32Object land here).
@@ -442,14 +719,16 @@ class Layout:
         res = None
         ps = self.ps
         if gc_ptr and self.e.contains_vaddr(gc_ptr):
-            tptr = self.e.ptr(gc_ptr)
-            ci = self.e.ptr(gc_ptr + ps)
-            if tptr and ci and self.e.contains_vaddr(tptr) and self.e.contains_vaddr(ci):
-                gdata, gbits = self.read_type(tptr)
-                gty = (gbits >> 16) & 0xFF
-                if gty in (0x11, 0x12) and 0 <= gdata < len(self._td):
+            if getattr(self.md, "version", 0) <= 24:
+                # v23 Il2CppGenericClass: {u32 typeDefinitionIndex; pad;
+                # ptr class_inst}. The definition is an inline index, and the
+                # class_inst pointer sits at +8 regardless of pointer size
+                # (the record is 4-byte aligned, not pointer-scaled).
+                def_ti = self.e.u32(gc_ptr)
+                ci = self.e.ptr(gc_ptr + 8)
+                if 0 <= def_ti < len(self._td) and ci and self.e.contains_vaddr(ci):
                     argc = self.e.u32(ci)
-                    argv = self.e.ptr(ci + ps)
+                    argv = self.e.ptr(ci + 8)
                     args = []
                     if argc <= 64 and argv and self.e.contains_vaddr(argv):
                         ok = True
@@ -460,7 +739,27 @@ class Layout:
                                 break
                             args.append(ap)
                         if ok:
-                            res = (gdata, gty == 0x11, tuple(args))
+                            res = (def_ti, self.is_valuetype(def_ti), tuple(args))
+            else:
+                tptr = self.e.ptr(gc_ptr)
+                ci = self.e.ptr(gc_ptr + ps)
+                if tptr and ci and self.e.contains_vaddr(tptr) and self.e.contains_vaddr(ci):
+                    gdata, gbits = self.read_type(tptr)
+                    gty = (gbits >> 16) & 0xFF
+                    if gty in (0x11, 0x12) and 0 <= gdata < len(self._td):
+                        argc = self.e.u32(ci)
+                        argv = self.e.ptr(ci + ps)
+                        args = []
+                        if argc <= 64 and argv and self.e.contains_vaddr(argv):
+                            ok = True
+                            for k in range(argc):
+                                ap = self.e.ptr(argv + k * ps)
+                                if not ap or not self.e.contains_vaddr(ap):
+                                    ok = False
+                                    break
+                                args.append(ap)
+                            if ok:
+                                res = (gdata, gty == 0x11, tuple(args))
         self._gen_memo[gc_ptr] = res
         return res
 
@@ -595,10 +894,11 @@ class Layout:
         if vt and ctx is None and not self.is_generic_def(ti):
             row = self.clean_row(ti)
             if row is not None:
-                native = row[1]
-                raw = self._raw_vt_offsets_if_consistent(ti, native)
-                if raw is not None:
-                    return list(raw)
+                native = row[0] - self.header
+                if native >= 1:
+                    raw = self._raw_vt_offsets_if_consistent(ti, native)
+                    if raw is not None:
+                        return list(raw)
         out = []
         if vt:
             off = 0

@@ -23,17 +23,18 @@ machine-specific path.
 4. **Reconstruct layouts from metadata.** When registration tables contain
    decoys, `core.layout` rebuilds instance sizes and field offsets from the
    typed metadata tables (`fieldOffsets`, `typeDefinitionsSizes`, layout flags).
-5. **Outputs are contracts.** The reference output set and the canonical
-   `Offsets.hpp` template are hash-locked and verified structurally, byte-level
-   and via unit tests.
+5. **Outputs are contracts.** The reference output set (including the full
+   generic `Offsets.hpp`) is hash-locked and verified structurally and via unit
+   tests; the canonical 401-label template stays a locked legacy fixture.
 
 ## Module map
 
 | Module | Responsibility | Key entry points |
 |--------|----------------|------------------|
 | `core/elf.py` | Unified ELF32/ELF64 reader: program headers, sections, dynamic table, RELA/REL relocations, symbol tables, bias detection, VA↔offset mapping, exec/segment queries | `Elf(path)`, `Elf64`, `Elf32`, `find_elf_images(blob)` |
-| `core/metadata.py` | `global-metadata.dat` v29–v31 header and table parsing; derives the v31 method stride (`0x28`) from token monotonicity; resolves type/method/field names | `Metadata(path)`, `validate()`, `type_name(i)`, `method_name(i)` |
+| `core/metadata.py` | `global-metadata.dat` v23–v31 header and table parsing; auto-scores v23 stock vs compact profiles; derives table strides (v31 method `0x28`, v23 typedef/method) from token monotonicity and header sizes; resolves type/method/field names | `Metadata(path)`, `validate()`, `type_name(i)`, `method_name(i)` |
 | `core/ace.py` | ACE metadata decoder for marker `0x12724394`: XOR-0x66 stripes, AES-128-CBC `0x800`-byte chunks on `[0x1000, 0x5000)`, header normalized to v29 | `is_ace_metadata(raw)`, `decode_ace_metadata(raw)` |
+| `core/deps.py` | Runtime dependency bootstrap: imports or pip-installs `capstone==5.0.7` and one AES backend (`cryptography`/`pycryptodome`); raises `RuntimeError` when pip is unavailable | `ensure(module, spec)`, `bootstrap()`, `install_events()` |
 | `core/layout.py` | Pointer-size-generic layout engine: instance sizes, field offsets, static offsets, parent chain, value-type classification | `Layout`, `align_up`, `NONE_INDEX` |
 | `core/il2cpp.py` | Runtime view: CR → `codeGenModules` → module tables → method pointers; type/field/method naming; caches per loaded target | `Il2Cpp(elf, md)` |
 | `core/finders.py` | Everything the GUI tabs call: AOB compile/scan, InitBase capstone walk, pointer-generic CR/MR discovery, method lookup, entity search, knock scan, class layout | `parse_aob`, `aob_scan`, `find_registrations`, `find_code_registration`, `find_metadata_registration` |
@@ -41,7 +42,7 @@ machine-specific path.
 | `core/xapk.py` | XAPK / APK / APKS / ZIP importer: manifest parsing, split scanning, dual-ABI extraction, per-ABI validation | `inspect(archive)`, `extract(archive, dest_root=None, dest_dir=None)` |
 | `core/memdump.py` | Windows live-process dumper (`ReadProcessMemory`, module + VMA ELF64 scan, metadata-header scan, flat image patch) plus `FileMemory` replay and selftest | `python -m core.memdump processes\|dump\|selftest` |
 | `core/ida_bridge.py` | Optional IDA bridge: loads `ida/ida_export.json`, compares probe qwords/bytes and target RVAs, checks InitBase chain tokens, subprocess MCP pull | `python -m core.ida_bridge status\|summary\|pull\|crosscheck` |
-| `tools/build_offsets.py` | Rewrites the canonical template into `Offsets.hpp` with `NEW_OFFSETS` (392 entries), fixed identifiers and the Phantom header | `rewrite()`, `build(out_path)` |
+| `tools/build_offsets.py` | Builds the full generic metadata-driven `Offsets.hpp` for every target, MAX reference pair included (BASE constants, InitBase chain when derived, per-type field constants); legacy `rewrite()`/`build()` keep the canonical 401-label template rewrite for unit tests | `rewrite()`, `build(out_path)`, `generic_build(ic, out_path, label)`, `build_for(ic, out_path)` |
 | `tools/labels.py` | Parses the 401 `constexpr` rows of the canonical template (line, type, name, value, comment, section) | `load(path)` |
 
 ## Data flows
@@ -53,7 +54,7 @@ flowchart TD
     SO["input/libil2cpp.so"] --> ELF["core.elf.Elf<br/>ELF class, machine, ptr_size, bias, segments"]
     MD["input/global-metadata.dat"] --> ACE{"ACE marker<br/>0x12724394?"}
     ACE -- yes --> DEC["core.ace.decode_ace_metadata<br/>XOR-0x66 + AES-128-CBC → v29 header"]
-    ACE -- no --> MDP["core.metadata.Metadata<br/>v29–v31 tables"]
+    ACE -- no --> MDP["core.metadata.Metadata<br/>v23–v31 tables"]
     DEC --> MDP
     ELF --> F["core.finders.find_registrations<br/>CR + MR discovery & validation"]
     MDP --> F
@@ -65,7 +66,7 @@ flowchart TD
     IC --> D2["script.json"]
     IC --> D3["stringliteral.json"]
     IC --> D4["il2cpp.h"]
-    IC --> D5["tools/build_offsets.py → Offsets.hpp<br/>(MAX 2.135.1 v8a reference only)"]
+    IC --> D5["tools/build_offsets.py → Offsets.hpp<br/>(full generic field-offset header · every target)"]
 ```
 
 ### XAPK import
@@ -118,7 +119,17 @@ flowchart LR
 
 ### Metadata layer (`core/metadata.py`, `core/ace.py`)
 
-- Header + string/table layout for v29–v31, including v31 runtime metadata.
+- Header + string/table layout for v23–v31, including v31 runtime metadata.
+- v23 is parsed in either the stock (Perfare, `0x68` typedef / `0x38` method)
+  or compact mobile (`0x50` / `0x2A`, 10 B field/parameter records, dual image
+  type ranges) profile; both are scored against the header's own table sizes
+  and the typedef count sums, so a decoy stride cannot win.
+- v23 carries per-type sizes and field offsets in the MR `sizes` /
+  `fieldOffsets` tables; those rows, like the `types` slots, are zone-encoded
+  (block1 / pos / mixed — mixed words row-shuffled and XOR `0x9E9E9E9E`, pos
+  plain, decided per 32-bit word) and are decoded and validated against the
+  metadata (0 rows skipped on CODM). v29–v31 carry layout metadata
+  reconstructed by `core.layout`.
 - The v31 method stride (`0x28`) is derived at load time by token monotonicity
   instead of being assumed.
 - ACE-protected metadata (marker `0x12724394`) is decoded in memory: XOR-0x66
@@ -160,7 +171,13 @@ flowchart LR
 - **Registration discovery**: pointer-generic CR/MR candidate scan validated by
   actually decoding the type table through the candidate MR and resolving module
   names through the candidate CR. Handles MAX v8a (`codeGenModulesCount` @
-  `+0x78`), FFN v8a and FFN v7a layouts.
+  `+0x78`), FFN v8a, FFN v7a and CODM v23 (`libunity.so`) layouts. New targets
+  need no hardcoded coordinates; explicit anchors in `settings.json` remain
+  optional display/probe overrides.
+- **InitBase derivation**: `derive_initbase(elf, rva)` walks the AArch64 init
+  function's GOT slot → InitBase → deref → StaticClass → field offset; used by
+  the InitBase Finder, the manifest builder and the generic `Offsets.hpp`
+  builder (emits `0x0` + note when the chain does not resolve, e.g. ARM32).
 - **Search**: entity lookup by class/method/field substring, knock keyword
   scan, class layout for both ABIs.
 
@@ -176,14 +193,19 @@ flowchart LR
 | `il2cpp.h` | 522 B canonical header (BOM + CRLF, hash `812b8485…c0d0`) |
 | metadata / ELF copies | `global-metadata_v<ver>_(0x<VA_BASE>).dat`, `libil2cpp_(0x<VA_BASE>).so` |
 
-`Offsets.hpp` is intentionally not written here; it is built by
-`tools/build_offsets.py` only when the loaded target matches the MAX 2.135.1
-v8a reference (CR `0xA2BAD60`, MR `0xA4397F0`, 45,107 type defs, 64-bit).
+`Offsets.hpp` is not written by `write_all_static()`; every pipeline calls
+`tools/build_offsets.build_for(ic, out_path, label)`, which always emits the
+full generic metadata-driven header — BASE constants, InitBase chain when
+derived, one constant per resolved non-literal field offset grouped per type —
+for every target, the MAX 2.135.1 v8a reference pair (CR `0xA2BAD60`, MR
+`0xA4397F0`, 45,107 type defs, 64-bit) included.
 
 ## The Offsets.hpp builder
 
 `tools/templates/Offsets.hpp` is the canonical 47,736 B template (482 CRLF
-lines, 401 labels). `tools/build_offsets.py` rewrites it line-by-line:
+lines, 401 labels). It stays in the repo as a locked legacy unit-test fixture;
+`tools/build_offsets.py` keeps the line-by-line `rewrite()`/`build()` path for
+it:
 
 - `NEW_OFFSETS`: label index → MAX v8a field offset, 392 entries.
 - 390 values changed; 51 rows change column width (the comment column rejoins
@@ -192,10 +214,40 @@ lines, 401 labels). `tools/build_offsets.py` rewrites it line-by-line:
   `Camera Up` → `Camera_Up`, `Camera Right` → `Camera_Right`.
 - Header lines 1–2 replaced with the Phantom Dumper credit; comments and
   whitespace from line 3 on are preserved.
-- Output is written with CRLF only, no BOM, 47,811 B, SHA-256
+- Legacy output is written with CRLF only, no BOM, 47,811 B, SHA-256
   `5e696b0c8491d4b5a0b0c84b9d66a82f24ad135a28436bc0f008ed3e34d6277f`.
-- `tools/verify_offsets.py` re-derives every line and asserts the locked bytes;
-  `tests/test_repo.py` runs the same build in memory and checks row semantics.
+- `tests/test_repo.py` runs the legacy rewrite in memory and checks row
+  semantics.
+
+`build_for()` always calls `generic_build()`, the MAX 2.135.1 v8a reference
+pair included (when `label is None` on the reference target it fills in
+`REFERENCE_LABEL = 'Free Fire MAX 2.135.1 (v8a / 64-bit)'`):
+
+- Header lines: `// Auto-generated by Phantom Dumper - <label>` and
+  `// Source: Phantom Dumper Native IL2CPP Dumper (<so basename> + global-metadata v<N>)`,
+  then `#pragma once`, `#include <cstdint>`, `class Offsets { public:`.
+- `BASE` block: `Il2Cpp`, `UnityCpp` (runtime `0x0`), `CodeRegistration`,
+  `MetadataRegistration`, `TypesTable`, `TypeCount`, `FieldOffsetsTable`, then
+  the InitBase chain — `InitBase`, `InitBaseGOT`, `StaticClass`, `InitField`,
+  `InitFlag` when the instruction walk resolves (MAX v8a, FFN v8a/v7a), or
+  `InitBase`, `InitBaseGOT`, `InitHelper`, `InitDescriptorClass`,
+  `StaticClass`, `InitField`, `InitTail`, `UsageDest`, `MetadataUsagesTable`,
+  `MetadataUsageSlots` when the v23 metadataUsages descriptor chain resolves
+  (CODM); `0x0` with a not-derived comment only when nothing resolves.
+- Per type (every field-bearing type whose layout resolves; literal-only
+  blocks emit nothing): `// <Type> (<kind>)` followed by one
+  `static constexpr uintptr_t <Type>_<Field> = 0x...;  // <fieldtype> (instance|static)`
+  per field; literal fields are skipped; colliding identifiers get `_2`, `_3`, …
+- Written CRLF, UTF-8, no BOM, no `?` tokens; `label` participates in line 1,
+  so pick a stable label per target when reproducing hashes (see
+  `docs/verification.md`).
+- MAX 2.135.1 v8a result (default `REFERENCE_LABEL`): 40,714 type blocks,
+  264,978 field constants + 12 BASE constants, 346,428 CRLF lines,
+  30,428,930 B, SHA-256
+  `35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43`.
+- `tools/verify_offsets.py` checks the default `outputs_v8a/Offsets.hpp`
+  structurally and against its locked size/counts/SHA-256, and validates any
+  other generated generic header when given a path.
 
 ## GUI threading model
 

@@ -5,14 +5,16 @@
 1. Install Python 3.11 or newer (3.11.9 is the tested baseline). On Windows, the
    python.org installer includes tkinter; on Linux install the `python3-tk`
    package if your distribution splits it out.
-2. From the repository root:
+2. Dependencies are **auto-installed through pip on first use** (`core/deps.py`:
+   `capstone==5.0.7` for InitBase walk, `cryptography` or `pycryptodome` for ACE
+   metadata). Optional pre-fetch for offline machines:
 
 ```powershell
 python -m pip install -r requirements.txt    # capstone==5.0.7
 ```
 
 3. Optional — only for ACE-protected `global-metadata.dat` (marker
-   `0x12724394`):
+   `0x12724394`); also auto-installed when needed:
 
 ```powershell
 python -m pip install cryptography           # or: pip install pycryptodome
@@ -40,7 +42,7 @@ Phantom Dumper needs two files per target:
 | File | Where it comes from |
 |------|---------------------|
 | `libil2cpp.so` (ELF64 `arm64-v8a` or ELF32 `armeabi-v7a`) | Extracted from an APK/XAPK via **Import XAPK**, or placed manually at a path you choose |
-| `global-metadata.dat` | Same bundle (`assets/bin/Data/Managed/Metadata/global-metadata.dat`); plain v29–v31 or ACE-protected (auto-decoded in memory) |
+| `global-metadata.dat` | Same bundle (`assets/bin/Data/Managed/Metadata/global-metadata.dat`); plain v23–v31 (v23 stock/compact auto-detected) or ACE-protected (auto-decoded in memory) |
 
 The repository defaults (`settings.example.json`) point at
 `input/libil2cpp.so` and `input/global-metadata.dat`. Those folders are
@@ -89,13 +91,16 @@ kind filter; export the result list.
 Capstone walk of an init function. Default RVA `0x7800B9C`
 (`COW.GameFacade::GetLocalPlayerUserID` on MAX v8a): GOT slot → InitBase global
 → deref → `Il2CppClass*` → StaticClass offset (`+0xB8`) → field offset
-(`+0x58`). AArch64-oriented; requires `capstone`.
+(`+0x58`). AArch64 and ARM32 walks; requires `capstone`. Protected v23+ builds
+fall back to the metadataUsages descriptor chain.
 
 ### Offset Dumper
 
-Builds the canonical `Offsets.hpp` from `tools/templates/Offsets.hpp` with the
-MAX 2.135.1 v8a offsets and prints the build summary plus SHA-256. Same work as
-`python tools/build_offsets.py`.
+Builds `Offsets.hpp` for the loaded target and prints the build summary plus
+SHA-256. Every target - the MAX 2.135.1 v8a reference pair included - gets a
+full generic metadata-driven header (BASE constants, InitBase chain when
+derived, one constant per resolved non-literal field offset per type). Same engine
+as `tools/build_offsets.py` and `tools/gen_static.py`.
 
 ### Entities
 
@@ -155,7 +160,8 @@ pointer size, CR/MR and bias. The selection persists as `abi` in
 2. **Dump Metadata** — copy the metadata to
    `<out>/global-metadata_v<ver>_(0x<VA_BASE>).dat`.
 3. **Generate dump.cs** — write `dump.cs`, `script.json`, `stringliteral.json`,
-   `il2cpp.h` (plus `Offsets.hpp` only on the MAX 2.135.1 v8a reference build).
+   `il2cpp.h` and `Offsets.hpp` (full generic metadata-driven field-offset header
+   for every target, MAX v8a included).
 4. **⚡ Full Auto Pipeline** — runs 1 → 2 → 3 in one locked worker.
 
 ## Live attach (`core.memdump`)
@@ -188,11 +194,17 @@ This path is Windows + ELF64/AArch64-oriented.
 3. Back in the GUI: **VM Finder → IDA Cross-check** (or
    `python -m core.ida_bridge crosscheck`).
 
-Cross-check rules: probe qwords and bytes at the MAX v8a probe addresses
-(`0xA59CF10`, `0xAAD4360/368/370`, `0xAE4D44A/456`), target RVAs
-(`0x7800B9C`, `0x780220C`) and InitBase chain tokens in the target
-disassembly. IDA's un-relocated zero slots are reported `ida_zero`; `0xFF` fill
-in the NOBITS tail is `ida_uninit` — neither is a hard mismatch.
+Cross-check rules: on the MAX v8a reference, probe qwords and bytes at the MAX
+probe addresses (`0xA59CF10`, `0xAAD4360/368/370`, `0xAE4D44A/456`), target
+RVAs (`0x7800B9C`, `0x780220C`) and InitBase chain tokens in the target
+disassembly. For other targets the export's own probes are compared against
+the loaded pair (no fixed MAX cross-check). Write a target manifest first with
+`python -m core.ida_bridge manifest [so] [global-metadata.dat] [out]`
+(`ida/ida_targets.json`); `tools/ida_export.py` reads its RVA targets and
+probe VAs and falls back to the MAX defaults when no manifest is present, so
+the locked `ida/ida_export.json` stays byte-identical. IDA's un-relocated zero
+slots are reported `ida_zero`; `0xFF` fill in the NOBITS tail is `ida_uninit`
+— neither is a hard mismatch.
 
 `python -m core.ida_bridge pull [timeout]` re-runs the export through a local
 `ida-mcp` server (`http://127.0.0.1:8737/mcp`, override with `IDA_MCP_URL`).
@@ -229,27 +241,27 @@ Hex fields accept `0x…` or bare hex. Unknown `mode` falls back to
 
 | Command | What it does |
 |---------|--------------|
-| `python tools/gen_static.py [outdir]` | Full static pipeline on `input/` (default `outputs_v8a`) |
-| `python tools/build_offsets.py` | Rewrites `outputs_v8a/Offsets.hpp` from the template |
-| `python tools/verify_offsets.py` | Byte-level verification of `Offsets.hpp` (`errors=0`) |
+| `python tools/gen_static.py [so] [md] [outdir] [va_base] [label]` | Full static pipeline for any pair (default `input/` → `outputs_v8a/`), including `Offsets.hpp` |
+| `python tools/build_offsets.py` | Rebuilds the full generic `outputs_v8a/Offsets.hpp` for the MAX pair (all field offsets) |
+| `python tools/verify_offsets.py [path]` | Structural + locked size/counts/SHA-256 verification of `Offsets.hpp` (`errors=0`); optional path checks any generated generic header |
 | `python tools/verify_output.py` | Structural checks on `outputs_v8a/dump.cs` |
-| `python tools/verify_json.py` | Schema + cross-file checks on `script.json` / `stringliteral.json` |
-| `python tools/probe.py` | CR/MR discovery probe with type-table proof |
+| `python tools/verify_json.py [outdir] [so]` | Schema + cross-file checks on `script.json` / `stringliteral.json` (default `outputs_v8a/`) |
+| `python tools/probe.py [so] [md]` | CR/MR discovery probe with type-table proof (v23–v31, ELF32/64) |
 | `python tools/labels.py` | Lists/parses the 401 template labels |
 | `python -m core.xapk info\|extract` | XAPK/APK/APKS/ZIP inspection and extraction |
 | `python -m core.memdump processes\|dump\|selftest` | Live attach and replay |
-| `python -m core.ida_bridge status\|summary\|pull\|crosscheck` | IDA export bridge |
-| `python -m unittest discover -s tests -v` | 13 offline unit tests |
+| `python -m core.ida_bridge status\|summary\|pull\|crosscheck [so] [md]\|manifest [so] [md] [out]` | IDA export bridge + target manifest |
+| `python -m unittest discover -s tests -v` | 23 offline unit tests |
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---------|-------|
-| `ModuleNotFoundError: capstone` | `python -m pip install -r requirements.txt` |
-| `ACE metadata` error | Install `cryptography` or `pycryptodome` |
+| `ModuleNotFoundError: capstone` | Should not occur: `core/deps.py` auto-installs on first use. If pip failed (offline/PEP 668), pre-install with `python -m pip install -r requirements.txt` |
+| `ACE metadata` error | Auto-install of `cryptography`/`pycryptodome` failed (offline/PEP 668); install one manually |
 | GUI does not start on Linux | `python3-tk` must be installed; the GUI is Windows-targeted |
 | XAPK import logs warnings but completes | Warnings mean a split had an unexpected ELF class or metadata version; check the logged split names |
-| `Offsets.hpp: skipped` in the console | The loaded target is not the MAX 2.135.1 v8a reference build; only that build has the canonical label template |
+| `Offsets.hpp` has few types | The generic builder emits every field-bearing type whose layout resolves (literal/const-only types carry no offset). Any `stride`-sourced or unresolved type is counted in the build log's skipped count — on CODM v23 and FFN v29 that count is 0 |
 | `app.py --selftest` fails on a fresh clone | `input/` is gitignored; place the MAX pair there first, or run the offline unit tests instead |
 | IDA cross-check shows `ida_zero` / `ida_uninit` | Expected for un-relocated slots / `0xFF`-filled NOBITS tail; hard mismatches are counted separately |
 | `verify_output.py` / `verify_json.py` fail | They verify `outputs_v8a/`; regenerate with `python tools/gen_static.py` first |

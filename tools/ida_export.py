@@ -25,6 +25,30 @@ TARGET_RVAS = {
     "COW.GameFacade::CurrentLocalPlayerID": 0x780220C,
 }
 PROBE_ADDRS = [0xA59CF10, 0xAAD4360, 0xAAD4368, 0xAAD4370, 0xAE4D44A, 0xAE4D456]
+MANIFEST_PATH = os.path.join(OUT_DIR, "ida_targets.json")
+
+
+def load_targets():
+    """(target_rvas, probe_addrs) for this IDA database.
+
+    If ida/ida_targets.json exists (written by `python -m core.ida_bridge
+    manifest [so] [global-metadata.dat]`), use its RVA targets and probe
+    VAs; otherwise fall back to the MAX v8a reference defaults (keeps the
+    canonical ida_export.json byte-identical when no manifest is present).
+    """
+    try:
+        if os.path.isfile(MANIFEST_PATH):
+            with open(MANIFEST_PATH, "r", encoding="utf-8") as fh:
+                man = json.load(fh)
+            targets = {str(k): int(str(v), 0) for k, v in (man.get("targets") or {}).items()}
+            probes = [int(str(v), 0) for v in (man.get("probes") or [])]
+            if targets or probes:
+                print("[ida_export] manifest: %d targets, %d probes (%s)" % (
+                    len(targets), len(probes), MANIFEST_PATH))
+                return targets, probes
+    except Exception as exc:
+        print("[ida_export] manifest ignored (%s): %s" % (MANIFEST_PATH, exc))
+    return dict(TARGET_RVAS), list(PROBE_ADDRS)
 
 
 def qword(ea):
@@ -101,8 +125,9 @@ def main():
             "size": int(seg.end_ea - seg.start_ea),
             "perm": int(seg.perm),
         })
+    target_rvas, probe_addrs = load_targets()
     probes = {}
-    for va in PROBE_ADDRS:
+    for va in probe_addrs:
         probes["0x%x" % va] = {
             "qword": None if qword(va) is None else "0x%x" % qword(va),
             "bytes": (ida_bytes.get_bytes(va, 16) or b"").hex(),
@@ -123,7 +148,7 @@ def main():
                 pass
 
     targets = {}
-    for label, rva in TARGET_RVAS.items():
+    for label, rva in target_rvas.items():
         ea = imagebase + rva
         if ida_funcs.get_func(ea) is None:
             ea = rva

@@ -1,71 +1,76 @@
 # language: Python 3.12, file: tools/probe.py
-# One-shot discovery probe: locate Il2CppCodeRegistration / Il2CppMetadataRegistration
-# inside libil2cpp.so and prove the type table decodes.
-# *Delegates to core.finders — the earlier inline scanners missed the real
-#  registrations because this build's CR/MR layouts differ from the old slot
-#  assumptions (CR count sits at +0x78, MR typesCount at +0x30).*
+# One-shot discovery probe: locate Il2CppCodeRegistration /
+# Il2CppMetadataRegistration inside an IL2CPP image and prove the type table
+# decodes (metadata v23..v31, ELF32/ELF64). Defaults to the input/ pair.
+# Usage: python tools/probe.py [so] [global-metadata.dat]
 import os
-import struct
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.elf import Elf64
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from core.elf import Elf
 from core.metadata import Metadata
+from core.il2cpp import Il2Cpp
 from core import finders
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SO = os.path.join(ROOT, "input", "libil2cpp.so")
 MD = os.path.join(ROOT, "input", "global-metadata.dat")
 
 
-def find_code_registration(e: Elf64, md: Metadata):
+def find_code_registration(e, md):
     return finders.find_code_registration(e, md)
 
 
-def find_metadata_registration(e: Elf64, md: Metadata):
+def find_metadata_registration(e, md):
     return finders.find_metadata_registration(e, md)
 
 
-def main():
-    md = Metadata(MD)
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    so = args[0] if len(args) > 0 else SO
+    md_p = args[1] if len(args) > 1 else (
+        os.path.join(os.path.dirname(so), "global-metadata.dat") if args else MD)
+    md = Metadata(md_p)
     for line in md.validate():
         print("meta:", line)
-    e = Elf64(SO)
-    print("elf: segments", len(e.segments), "relocs", len(e.relocs), "image", hex(e.image_size))
+    e = Elf(so)
+    ps = e.ptr_size
+    print("elf: ELF%d segments %d relocs %d image 0x%X" % (
+        ps * 8, len(e.segments), len(e.relocs), e.image_size))
 
-    crs = find_code_registration(e, md)
-    print(f"CodeRegistration candidates: {len(crs)}")
+    regs = finders.find_registrations(e, md)
+    crs, mrs = regs["cr"], regs["mr"]
+    print("CodeRegistration candidates: %d" % len(crs))
     for c in crs[:5]:
         va = c["va"]
-        count = c["module_count"]
-        arr = c["modules_ptr"]
-        print(f"  CR @ 0x{va:X} matched {c['name_matches']}/{count} names "
-              f"valid_modules={c['valid_modules']}/{count}")
+        if md.version <= 24:
+            print("  CR @ 0x%X methodPointers=0x%X count=%d pairs_ok=%d" % (
+                va, c["method_pointers"], c["count"], c["pairs_ok"]))
+            continue
+        count, arr = c["module_count"], c["modules_ptr"]
+        print("  CR @ 0x%X matched %d/%d names valid_modules=%d/%d" % (
+            va, c["name_matches"], count, c["valid_modules"], count))
         for i in range(min(6, count)):
-            m = e.u64(arr + i * 8)
-            namep = e.u64(m)
-            name = e.cstr(namep, 128) if e.contains_vaddr(namep) else "?"
-            mpc = e.u64(m + 0x08)
-            mpp = e.u64(m + 0x10)
-            print(f"    mod[{i}] {name!r} methodPointerCount={mpc} ptr=0x{mpp:X}")
+            m = e.ptr(arr + i * ps)
+            np = e.ptr(m) if m else 0
+            name = e.cstr(np, 128) if np and e.contains_vaddr(np) else "?"
+            mpc = e.u32(m + ps) if m else 0
+            mpp = e.ptr(m + 2 * ps) if m else 0
+            print("    mod[%d] %r methodPointerCount=%d ptr=0x%X" % (i, name, mpc, mpp))
 
-    mrs = find_metadata_registration(e, md)
-    print(f"MetadataRegistration candidates: {len(mrs)}")
+    print("MetadataRegistration candidates: %d" % len(mrs))
     for c in mrs[:5]:
-        va = c["va"]
-        print(f"  MR @ 0x{va:X} types=0x{c['types_ptr']:X} count={c['types_count']} "
-              f"valid_sample={c['good']}/{c['sampled']}")
-        for ti in [0, 1, 2, 3]:
-            if ti >= len(md.type_defs):
-                break
-            byval = md.type_defs[ti]["byvalTypeIndex"]
-            if not (0 <= byval < c["types_count"]):
-                continue
-            tptr = e.u64(c["types_ptr"] + byval * 8)
-            data = e.u64(tptr)
-            bits = e.u32(tptr + 8)
-            print(f"    type[{ti}] {md.type_name(ti)!r} byval={byval} data={data} "
-                  f"kind=0x{(bits >> 16) & 0xFF:X} attrs=0x{bits >> 16:X}")
+        print("  MR @ 0x%X types=0x%X count=%d valid_sample=%d/%d" % (
+            c["va"], c["types_ptr"], c["types_count"], c["good"], c["sampled"]))
+    if regs["cr_best"] is not None and regs["mr_best"] is not None:
+        ic = Il2Cpp(e, md, regs["cr_best"], regs["mr_best"])
+        for ti in range(min(4, len(md.type_defs))):
+            td = md.type_defs[ti]
+            data, bits = ic.L.tinfo(td["byvalTypeIndex"])
+            print("    type[%d] %r byval=%d data=0x%X kind=0x%X name=%s" % (
+                ti, md.type_name(ti), td["byvalTypeIndex"], data,
+                (bits >> 16) & 0xFF, ic.name_of(data, bits)))
 
 
 if __name__ == "__main__":

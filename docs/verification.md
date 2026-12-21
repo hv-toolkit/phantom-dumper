@@ -1,26 +1,33 @@
 # Verification
 
-Everything in this file was run locally on 2026-12-20 (Windows, Python 3.11.9,
-capstone 5.0.7) and is enforced by committed tests and CI where the required
-inputs are present in the repository.
+Everything in this file was run locally on 2026-12-20 and re-run on 2026-12-21
+after the standalone-pipeline changes (Windows, Python 3.11.9, capstone 5.0.7)
+and is enforced by committed tests and CI where the required inputs are present
+in the repository.
 
 ## Gates at a glance
 
 | Gate | Command | Scope | Result |
 |------|---------|-------|--------|
 | GUI selftest | `python app.py --selftest` | 44 checks across the 10 tabs, workers, synthetic XAPK import, settings restore | **PASS — 44/44** |
-| Offline unit tests | `python -m unittest discover -s tests -v` | 13 tests, only git-tracked files + synthetic bundles | **OK (13/13)** |
-| Offset verifier | `python tools/verify_offsets.py` | Byte-level `Offsets.hpp` vs. canonical template | `bytes=47811 lines=482 CRLF=482 rows=401 changed_values=390 type_fixes=1 name_fixes=2 errors=0` |
+| Offline unit tests | `python -m unittest discover -s tests -v` | 23 tests, only git-tracked files + synthetic bundles | **OK (23/23)** |
+| Offset verifier | `python tools/verify_offsets.py` | Structural + locked size/counts/SHA-256 check of the generic `Offsets.hpp` | `bytes=30428930 lines=346428 CRLF=346428 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | Output verifier | `python tools/verify_output.py` | Structural checks over `outputs_v8a/dump.cs` | clean |
 | JSON verifier | `python tools/verify_json.py` | Schema + cross-file consistency of `script.json` / `stringliteral.json` | clean |
+| JSON verifier (CODM v23) | `python tools/verify_json.py outputs_codm input_codm/arm64-v8a/libunity.so` | Schema + cross-file consistency of the generic v23 output | clean (`485,895` addresses match, va base `0x0`, bad va `0`, 66,721 literals, 0 bad entries) |
 | Live-capture replay | `python -m core.memdump selftest` | File-backed replay of the live dump path on the MAX pair | clean |
 | IDA cross-check | `python -m core.ida_bridge crosscheck` | Probes, target RVAs, InitBase chain tokens vs. `ida/ida_export.json` | `matches 6 \| mismatches 0 \| ida_zero 0 \| ida_uninit 2` |
+
+Dependency bootstrap (`core/deps.py`) was verified on 2026-12-21 in a clean
+`venv` without system site packages: `deps.bootstrap()` pip-installed
+`capstone==5.0.7` and `cryptography>=42` and imported both on the first call;
+the two `DepsTests` unit tests cover the install command and pip-failure path.
 
 `tools/verify_map.py`, `audit_final.py` and `smoke_il2cpp.py` from earlier
 development rounds were removed: they depended on throwaway pickles that are no
 longer part of the repository. Their invariants are covered by
-`tests/test_repo.py` (row-by-row template vs. build semantics) and
-`tools/verify_offsets.py`.
+`tests/test_repo.py` (legacy template row semantics, generic builder,
+`build_for()` path) and `tools/verify_offsets.py` (default locked header).
 
 ## `app.py --selftest` — 44 checks
 
@@ -44,7 +51,7 @@ removed afterwards.
 | Entities | 2 | Search returns rows; selecting the first row fills the layout pane with `COW.MatchGame` + `m_Match` |
 | VM Finder | 1 | `CR @ 0xA2BAD60`, `MR @ 0xA4397F0`, `341437 live` |
 | IDA bridge | 1 | Status output contains `[*] IDA export path:` (absent export is a clean state) |
-| Offset Dumper | 2 | Writes 47,811 B with SHA-256 `5e696b0c…6277f`; header says Phantom Dumper |
+| Offset Dumper | 2 | Writes 30,428,930 B with SHA-256 `35c12d0b…12eb43`; header says Phantom Dumper, `InitBase = 0xAAD4360`, 40,714 type blocks / 264,978 field constants + 12 BASE constants |
 | Auto Dump steps 1–2 | 4 | `.so` copy name `libil2cpp_(0xA80AC000).so` and exact size; metadata copy `global-metadata_v31_(0xA80AC000).dat` and exact size; Metadata card flips to `✓ Dumped` |
 | XAPK import (synthetic) | 3 | Split bundle `com.dts.freefiremax` 2.135.1 (build 2135101) imports; log names `config.arm64_v8a.apk :: lib/arm64-v8a/libil2cpp.so` and `base.apk :: …/global-metadata.dat`; both ABIs extracted (`arm64-v8a` + `armeabi-v7a`) |
 | ABI selector | 1 | `v7a 32-bit` swaps to `armeabi-v7a/libil2cpp.so`, `v8a 64-bit` swaps to `arm64-v8a/libil2cpp.so`, `Auto` keeps the path |
@@ -55,7 +62,7 @@ removed afterwards.
 > because the selftest drives real workers against them. On a fresh clone, run
 > the offline unit tests instead.
 
-## Offline unit tests — 13 tests
+## Offline unit tests — 23 tests
 
 `tests/test_repo.py` uses only committed files and synthetic data, so CI runs
 it on a fresh checkout.
@@ -75,6 +82,16 @@ it on a fresh checkout.
 | `RepoHygieneTests` | `test_source_files_have_no_machine_specific_roots` | No `C:\Users\`, `Downloads\dumps` or account numbers in `app.py`, `core/*.py`, `tools/*.py` |
 | | `test_settings_example_is_relative_and_complete` | Exact 15 keys; path keys relative; `mode=Universal IL2CPP (auto)`, `abi=Auto` |
 | | `test_run_bat_is_repo_relative` | `cd /d "%~dp0"` + `python app.py %*` |
+| `OffsetsGenericTests` | `test_ident_and_comment_helpers` | Identifier sanitizer (spaces/`-` → `_`, leading digit, C++ keywords, empty → `x`) and comment normalizer (`None` → `?`) |
+| | `test_is_reference_target_gate` | Strict gate: CR `0xA2BAD60`, MR `0xA4397F0`, ptr 8, 45,107 type defs; each mismatch rejected |
+| | `test_field_offsets_precedence_by_version` | v29 layout-first; v23 raw `fieldOffsets` first (all-zero raw kept); stride fallback when raw and layout are absent |
+| | `test_generic_build_from_resolved_layout` | Generic header lines/source (`libunity.so + global-metadata v23`), BASE constants, `TypeCount`, field constants with `(instance)`/`(static)` comments, unresolved type skipped, CRLF, SHA-256 of bytes |
+| | `test_build_for_reference_target_uses_generic_build` | `build_for()` calls `generic_build()` even when `is_reference_target` is true, passes `REFERENCE_LABEL` by default, honors an explicit label, never takes the legacy template branch |
+| | `test_build_targets_manifest` | Manifest targets from resolved methods + probe dedupe (CR, MR, InitBase, +8, +16, slot) |
+| `MetadataV23Tests` | `test_stock_profile_parses` | Synthetic v23 stock (`0x68` typedef / `0x38` method, `0x10` field/param) parses with `v23_profile=stock`, single image range, `validate()` no warnings |
+| | `test_compact_profile_parses` | Synthetic v23 compact (`0x50` / `0x2A`, 10 B field/param, dual image ranges `(0,1)` + `(0,1)`) parses with `v23_profile=compact`, `validate()` clean |
+| `DepsTests` | `test_ensure_auto_installs_missing_module` | Missing module triggers `python -m pip install <spec>` once, then imports the module and returns it |
+| | `test_ensure_surfaces_pip_failure` | Non-zero pip exit raises `RuntimeError` naming the failed `pip install <spec>` instead of silently continuing |
 
 ## Locked hashes
 
@@ -97,7 +114,7 @@ it on a fresh checkout.
 | `global-metadata_v31_(0xA80AC000).dat` | 46,240,156 | `c7aa3a2fb8fe866e9ca04a473cf2fb08ffeb06f9fb0e40d9be03c2fc492c9fb0` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
 | `libil2cpp_(0xA80AC000).so` | 182,689,016 | `aa4e4fee087416c7ced444c169892bb90a8ecfa35db661b36af8f1d20c245c2f` |
-| `Offsets.hpp` | 47,811 | `5e696b0c8491d4b5a0b0c84b9d66a82f24ad135a28436bc0f008ed3e34d6277f` |
+| `Offsets.hpp` | 30,428,930 | `35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43` |
 | `script.json` | 88,054,769 | `7b27bd02a0fd36ff389297d2ef44aef57b9be6cd50c756afac48863cda7e19a5` |
 | `stringliteral.json` | 5,524,991 | `a82c58acf4b4d71c87a3f03f4d6fdd338f91461ec0e6e387232c11249c116184` |
 
@@ -105,10 +122,11 @@ it on a fresh checkout.
 
 | File | Bytes | SHA-256 |
 |------|------:|---------|
-| `dump.cs` | 59,486,420 | `46413de6f47a4add4cf3c59751a777e10fa411bc30d4bc3d6eca432fc4426bf2` |
+| `dump.cs` | 59,486,386 | `6b2bfcbf67c4d6cd7fbd014e71a36c8974a39e00d3293f5167cb683ff3b0eddb` |
 | `global-metadata_v29_(0x0).dat` | 45,771,520 | `53a6fd99dc53ce57bc6a793bc3c8f7cffd587f44747405686ac30093ac58379f` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
 | `libil2cpp_(0x0).so` | 181,345,528 | `e7829e3d448f46032a910a87f673e85bc1d2e16c88195fc3f66e8ac2cb79ad5b` |
+| `Offsets.hpp` | 30,307,595 | `315db4d5292483e75a23b23f3a49319b4cb83c8d159c0f4baa1def84ac254208` |
 | `script.json` | 87,066,553 | `2c7e2f4e17ad386782e6724848365bae0c4d1d267e6f54fff39e6bada84297f8` |
 | `stringliteral.json` | 5,506,846 | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
 
@@ -120,8 +138,29 @@ it on a fresh checkout.
 | `global-metadata_v29_(0x0).dat` | 45,771,520 | `53a6fd99dc53ce57bc6a793bc3c8f7cffd587f44747405686ac30093ac58379f` |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
 | `libil2cpp_(0x0).so` | 173,792,784 | `d9911cf16a127b496c9b9aecda5a0c1a46deaeea7fa7f9ad6da0c49ee3d847ab` |
+| `Offsets.hpp` | 30,232,166 | `a1c16120a0debc5ad07b9bb06b3d67d59f84ae69c34f3f6973f2d7b10a2f88b9` |
 | `script.json` | 87,029,630 | `a06180bcfb985507e7c049dd1a63cadd79e1dcb8c1f0d3ed51a8125afccde2bf` |
 | `stringliteral.json` | 5,506,846 | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
+
+### `outputs_codm/` (Call of Duty: Mobile 1.0.60 arm64-v8a, `libunity.so` + metadata v23)
+
+Generated with `va_base = 0` and label `CODM (metadata v23 / 64-bit)`: 10
+images, 53,219 type defs, 364,615 fields, 493,116 methods (485,895 live),
+66,721 string literals, 0 `?` names. `Offsets.hpp` is the generic builder
+output: 44,820 type blocks, 299,804 field constants + 17 BASE constants,
+0 types skipped (17 const-only types emit no offset); CR `0xFCC1938`, MR
+`0xFCC19E0`, metadataUsages descriptor InitBase chain (`InitBase 0x10495DD0`,
+`InitHelper 0x73F2E30`, `StaticClass 0x78`, `InitField 0x70`, `InitTail
+0x7117D74`, `UsageDest 0xE408`).
+
+| File | Bytes | SHA-256 |
+|------|------:|---------|
+| `dump.cs` | 77,670,282 | `f5d700b2e32673a370c41940f5e965b3664bcf01f201a06872914d2dbc0aa0d3` |
+| `global-metadata_v23_(0x0).dat` | 63,951,972 | `4392275ddf22686042ca6501d7e190d3175f5d58aad35da93774ec6a567d9ce4` |
+| `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` |
+| `Offsets.hpp` | 35,198,223 | `f832722e8601eaf5b620914a42c225c25260be97250a9eecaf773df51ee5f543` |
+| `script.json` | 124,930,375 | `b1b905d4369cc7c8311f9ae50e2d803af2f92780e6a38c228419ef5c1fa75483` |
+| `stringliteral.json` | 7,361,631 | `6352af63e0779ebe2f6e60fa6c45beedae002ee0a5f0a500ff99c81f3917fb93` |
 
 ### Runtime capture packages (tracked)
 
@@ -182,18 +221,27 @@ steps below.
 ## Reproducing the baseline locally
 
 1. Clone the repository and install requirements:
-   `python -m pip install -r requirements.txt`.
+   `python -m pip install -r requirements.txt` (optional pre-fetch;
+   `core/deps.py` auto-installs missing packages on first run).
 2. Place the Free Fire MAX 2.135.1 pair at `input/libil2cpp.so` and
    `input/global-metadata.dat` (hashes above). For the FFN sets, place the
    decoded pair under `input_ff/` as listed in the target-input table.
-3. `python -m unittest discover -s tests -v` → 13 tests OK.
-4. `python tools/gen_static.py` → regenerates the static set in `outputs_v8a/`;
-   `python tools/build_offsets.py` → rebuilds `Offsets.hpp`.
-5. Re-hash the files against the tables above.
-6. `python app.py --selftest` → `[selftest] PASS — all checks green` (needs a
+3. `python -m unittest discover -s tests -v` → 23 tests OK.
+4. `python tools/gen_static.py` → regenerates the static set in `outputs_v8a/`
+   (full generic `Offsets.hpp` for the MAX pair, label `Free Fire MAX 2.135.1
+   (v8a / 64-bit)`); `python tools/build_offsets.py` → rebuilds the same generic
+   MAX `Offsets.hpp` only.
+5. Other targets (the `Offsets.hpp` hash depends on the exact `label`):
+   - `python tools/gen_static.py input_ff/arm64-v8a/libil2cpp.so input_ff/global-metadata.dat outputs_ffn_v8a 0 "FFN v8a (metadata v29 / 64-bit)"`
+   - `python tools/gen_static.py input_ff/armeabi-v7a/libil2cpp.so input_ff/global-metadata.dat outputs_ffn_v7a 0 "FFN v7a (metadata v29 / 32-bit)"`
+   - `python tools/gen_static.py input_codm/arm64-v8a/libunity.so input_codm/global-metadata.dat outputs_codm 0 "CODM (metadata v23 / 64-bit)"`
+   - `python tools/probe.py input_codm/arm64-v8a/libunity.so input_codm/global-metadata.dat` → CR `0xFCC1938`, MR `0xFCC19E0`.
+6. Re-hash the files against the tables above.
+7. `python app.py --selftest` → `[selftest] PASS — all checks green` (needs a
    desktop session for tkinter).
-7. Optional: `python -m core.memdump selftest` and
-   `python -m core.ida_bridge crosscheck`.
+8. Optional: `python -m core.memdump selftest`, `python -m core.ida_bridge
+   crosscheck`, and `python tools/verify_json.py outputs_codm
+   input_codm/arm64-v8a/libunity.so`.
 
 ## Known limits
 
@@ -201,6 +249,34 @@ steps below.
   the unit tests and byte-compile.
 - `core.memdump` live attach is Windows + ELF64/AArch64-oriented.
 - `ida/ida_export.json` reflects one IDA session for the MAX v8a build; the
-  probe addresses in `tools/ida_export.py` and `core/ida_bridge.py` are tied to
-  that build.
-- No `Offsets.hpp` is produced for non-MAX-reference targets by design.
+  probe addresses in `tools/ida_export.py` and `core/ida_bridge.py` default to
+  that build. For other targets write `ida/ida_targets.json` with
+  `python -m core.ida_bridge manifest [so] [global-metadata.dat] [out]`;
+  `tools/ida_export.py` reads it and falls back to the MAX defaults when
+  absent. Cross-check is strict (probe-qword equality) only on the MAX
+  reference target.
+- The generic `Offsets.hpp` builder emits one offset constant per
+  instance/static field whose layout resolves (literal/const fields carry no
+  offset and are skipped): 40,714 type blocks / 264,978 field constants + 12
+  BASE constants on MAX v31, 44,820 / 299,804 + 17 on CODM v23 and
+  40,418 / 263,910 + 12 on FFN v29; 0 types are skipped as unresolved. Any
+  future unresolvable-layout type is counted in the build log.
+- The `InitBase` chain derivation covers both pointer sizes: the instruction
+  walk resolves FFN v8a (`InitBase 0xA98DF40`) and v7a (`InitBase 0xA3F8604`,
+  GOT `0xA1612C4`, StaticClass `0x5C`, InitField `0x30`, InitFlag `0x74`), and
+  protected v23+ builds fall back to the metadataUsages descriptor chain
+  (CODM: `InitBase 0x10495DD0`, `InitHelper 0x73F2E30`, `StaticClass 0x78`,
+  `InitField 0x70`, `InitTail 0x7117D74`, `UsageDest 0xE408`). Only when no
+  chain resolves does the header emit `InitBase = 0x0;  // not derived: ...`
+  plus the remaining BASE constants.
+- CODM v23 registration tables are zone-encoded: type slots split into
+  block1 / pos / mixed zones (mixed rows row-shuffled and XOR `0x9E9E9E9E`),
+  and `sizes` / `fieldOffsets` rows decode the same zone rule per 32-bit word
+  (rows straddling `0x4000`/`0x10000` boundaries mix both encodings). All
+  275,104 type slots decode (0 invalid), all 53,219 `sizes` rows pass the
+  plausibility gate, and every field-bearing type resolves
+  (`fieldOffsets` 38,127, `enum` 5,648, `layout` 1,062 — 0 stride);
+  `dump.cs` carries 0 `?` names. A few v23 metadata tables (typedef declaring
+  type, generic-parameter flags, assembly name/culture/public-key fields,
+  image p5/p6 semantics) are still decoded best-effort; none of them change
+  the emitted counts or addresses.

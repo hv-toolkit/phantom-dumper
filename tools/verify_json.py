@@ -1,10 +1,20 @@
 # language: Python 3.12, file: tools/verify_json.py
-# Schema + cross-file verification of the MAX v8a JSON outputs
-# (script.json, stringliteral.json) against dump.cs and the input ELF.
+# Schema + cross-file verification of JSON outputs (script.json,
+# stringliteral.json) against dump.cs and the target ELF.
+# Usage: python tools/verify_json.py [outdir] [so_path]
+# Defaults: outputs_v8a/ + input/libil2cpp.so (canonical MAX v8a pair).
 import json, io, sys, re, collections, os
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'outputs_v8a')
+
+
+def _path(p):
+    return p if os.path.isabs(p) else os.path.join(ROOT, p)
+
+
+OUT = _path(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(ROOT, 'outputs_v8a')
+SO = _path(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(ROOT, 'input', 'libil2cpp.so')
+print('verifying', OUT)
 
 for nm in ('script.json', 'stringliteral.json'):
     b = open(os.path.join(OUT, nm), 'rb').read()
@@ -36,15 +46,24 @@ sm = json.loads(open(os.path.join(OUT, 'script.json'), 'rb').read().decode('utf-
 sset = collections.Counter(x['Address'] for x in sm)
 dset = collections.Counter(int(a, 16) for a, b, c in dump_rvas)
 print('script addr multiset == dump live rva multiset:', sset == dset, 'diff', sum((sset - dset).values()) + sum((dset - sset).values()))
-# check VA relation and offsets relation to vaddr mapping
-badva = [(a, b, c) for a, b, c in dump_rvas if int(c, 16) != int(a, 16) + 0xA80AC000]
-print('bad va', len(badva))
+# check VA relation (VA = RVA + configured va_base; inferred from the rows)
+badva = 0
+va_base = 0
+if dump_rvas:
+    va_base = int(dump_rvas[0][2], 16) - int(dump_rvas[0][0], 16)
+    badva = sum(1 for a, b, c in dump_rvas
+                if int(c, 16) != int(a, 16) + va_base)
+print('va base 0x%X' % va_base)
+print('bad va', badva)
 # check offset mapping via ELF segments (quick re-derive using core)
 sys.path.insert(0, ROOT)
-from core.elf import Elf64
-e = Elf64(os.path.join(ROOT, 'input', 'libil2cpp.so'))
-bad_off = 0
-for a, b, c in dump_rvas[:5000]:
-    if e.vaddr_to_offset(int(a, 16)) != int(b, 16):
-        bad_off += 1
-print('first 5000 rva->offset mismatches', bad_off)
+from core.elf import Elf
+if os.path.isfile(SO):
+    e = Elf(SO)
+    bad_off = 0
+    for a, b, c in dump_rvas[:5000]:
+        if e.vaddr_to_offset(int(a, 16)) != int(b, 16):
+            bad_off += 1
+    print('first 5000 rva->offset mismatches', bad_off)
+else:
+    print('rva->offset check skipped: no ELF at', SO)

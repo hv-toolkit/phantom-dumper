@@ -20,21 +20,24 @@ Place them there and run `python tools/gen_static.py`, then
 the decoded pair under `input_ff/` as listed in
 [`docs/verification.md`](verification.md#target-inputs-local-only-gitignored).
 
-### Can I use a newer Free Fire MAX build?
+### Can I use a newer Free Fire MAX build or another IL2CPP target?
 
 Yes. Import the bundle (or point `elf_path` / `md_path` at the pair) and run the
-pipeline. CR/MR discovery is per-binary. The canonical `Offsets.hpp` is only
-generated for the MAX 2.135.1 v8a reference build (CR `0xA2BAD60`, MR
-`0xA4397F0`, 45,107 typedefs, 64-bit); other builds log
-`Offsets.hpp: skipped (MAX v8a reference template only; …)`.
+pipeline. CR/MR discovery is per-binary (MAX v29–v31, FFN and CODM v23 layouts
+are handled). `Offsets.hpp` is generated for every target: the MAX 2.135.1 v8a
+reference pair is built as a full generic metadata-driven header too (40,714 type
+blocks, 264,978 field constants + 12 BASE constants, 30,428,930 B, SHA-256
+`35c12d0b…12eb43`), same as every other build (see below).
 
 ### Which Python and libraries are required?
 
 Python 3.11+ (tested on 3.11.9). `capstone==5.0.7` is required for the InitBase
 Finder walk and VM Finder disassembly. For ACE-protected `global-metadata.dat`
-(marker `0x12724394`), install `cryptography` or `pycryptodome`. Everything else
-is the standard library (`tkinter` ships with the python.org Windows installer;
-on Linux install `python3-tk`).
+(marker `0x12724394`), `cryptography` or `pycryptodome` is used. Missing packages
+are auto-installed through pip on first use (`core/deps.py`); if pip cannot run
+(offline, PEP 668), the dump still completes with InitBase marked not derived.
+Everything else is the standard library (`tkinter` ships with the python.org
+Windows installer; on Linux install `python3-tk`).
 
 ### Does it run on Linux/macOS?
 
@@ -71,19 +74,31 @@ header to v29. That AES step needs `cryptography` or `pycryptodome`. Free Fire
 1.135.1's original metadata is ACE-protected; the `input_ff/global-metadata.dat`
 in the doc tables is the already-decoded v29 copy.
 
-### Why is `Offsets.hpp` only produced for one build?
+### How is `Offsets.hpp` produced for every target?
 
-It is a line-by-line rewrite of the canonical 401-label `Offsets.hpp` template,
-whose labels and comments are specific to the MAX v8a reference layout. The
-builder therefore runs only when the loaded target matches the reference
-(CR/MR values, 45,107 type defs, 64-bit). For other builds the engine still
-produces `dump.cs`, `script.json`, `stringliteral.json` and `il2cpp.h`.
+`tools/build_offsets.py` builds the same generic metadata-driven header for every
+loaded target, including the MAX 2.135.1 v8a reference pair (CR `0xA2BAD60`, MR
+`0xA4397F0`, 45,107 type defs, 64-bit): comment lines naming the target and
+source (`<so> + global-metadata v<N>`), `BASE` constants (Il2Cpp, UnityCpp,
+CodeRegistration, MetadataRegistration, TypesTable, TypeCount,
+FieldOffsetsTable, and the InitBase chain — GOT slot, InitHelper,
+StaticClass, InitField, InitFlag on instruction-walk builds; descriptor
+slot, InitHelper, InitDescriptorClass, StaticClass, InitField, InitTail,
+UsageDest, MetadataUsagesTable, MetadataUsageSlots on protected v23+
+builds; only when nothing resolves is the chain emitted as `0x0` with a
+note), then one `static constexpr uintptr_t` per instance/static field
+(literal fields skipped, colliding identifiers suffixed `_2`, `_3`, …).
+Every field-bearing type whose layout resolves is emitted — the CODM v23
+and FFN v29 builds skip 0 types (17 CODM types have only `const` fields,
+which carry no offset). Verified generic headers exist for the Free Fire MAX
+2.135.1 v8a reference pair (40,714 / 264,978 + 12 BASE), Free Fire 1.135.1
+v8a/v7a and CODM 1.0.60 (see [`docs/verification.md`](verification.md)).
 
 ### `app.py --selftest` fails on a fresh clone — is that expected?
 
 Yes, if `input/libil2cpp.so` / `input/global-metadata.dat` are not present. The
 selftest drives the real workers against the MAX reference pair. On a fresh
-clone run `python -m unittest discover -s tests -v` (13 tests, no large inputs).
+clone run `python -m unittest discover -s tests -v` (23 tests, no large inputs).
 Once the pair is in `input/`, run `python app.py --selftest` for the 44-check
 GUI test.
 
@@ -91,8 +106,8 @@ GUI test.
 
 They verify the reference set in `outputs_v8a/`. Regenerate it with
 `python tools/gen_static.py`, then rerun them. `verify_offsets.py` checks the
-bytes of `outputs_v8a/Offsets.hpp` against the canonical template, so any
-unintended edit to the template or `NEW_OFFSETS` is reported as an error.
+bytes of `outputs_v8a/Offsets.hpp` structurally and against its locked size/counts/SHA-256, so any
+unintended change to the generic header is reported as an error; the canonical template and legacy rewrite are locked by unit tests.
 
 ### What about the `verify_map.py` / `audit_final.py` / `smoke_il2cpp.py` scripts mentioned in older notes?
 

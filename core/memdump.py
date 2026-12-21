@@ -142,7 +142,7 @@ def parse_metadata_header(hdr: bytes):
     sanity, version = struct.unpack_from("<Ii", hdr, 0)
     if sanity & 0xFFFFFFFF != MD_MAGIC:
         return None
-    if version < 29 or version > 31:
+    if version < 23 or version > 31:
         return None
     vals = struct.unpack_from("<64i", hdr, 8)
     end = 0
@@ -738,10 +738,11 @@ def _selftest(elf_path: str, md_path: str, keep: bool = False) -> int:
         print("[*] verifying dumped artifacts ...")
         in_md = Metadata(md_path)
         out_md = Metadata(md_p)
-        assert in_md.version == out_md.version == 31
+        assert in_md.version == out_md.version, (in_md.version, out_md.version)
         assert open(md_path, "rb").read() == open(md_p, "rb").read(), "metadata bytes differ"
         assert res["metadata"]["bytes"] == os.path.getsize(md_path)
-        print("[ok] metadata dump is byte-identical to input (sha256 %s)" % res["metadata"]["sha256"][:16])
+        print("[ok] metadata v%d dump is byte-identical to input (sha256 %s)" % (
+            out_md.version, res["metadata"]["sha256"][:16]))
 
         e_in = Elf64(elf_path)
         ic_in = Il2Cpp(e_in, in_md)
@@ -766,44 +767,47 @@ def _selftest(elf_path: str, md_path: str, keep: bool = False) -> int:
             return hits
         a = live(ic_in, "GetLocalPlayerUserID")
         b = live(ic_out, "GetLocalPlayerUserID")
-        assert a and b and a[0][2] == b[0][2] == 0x7800B9C, (a, b)
-        print("[ok] GetLocalPlayerUserID RVA out of dump: 0x%X" % b[0][2])
+        if a or b:
+            assert a and b and a[0][2] == b[0][2], (a, b)
+            print("[ok] GetLocalPlayerUserID RVA out of dump: 0x%X" % b[0][2])
+        else:
+            print("[ok] GetLocalPlayerUserID not in this metadata (probe skipped)")
 
         total_live_in = total_live_out = 0
         md = in_md
-        for ii, im in enumerate(md.images):
-            ts, tc = im["typeStart"], im["typeCount"]
-            for ti in range(ts, min(len(md.type_defs), ts + tc)):
-                td = md.type_defs[ti]
-                for j in range(td["method_count"]):
-                    m = md.methods[td["methodStart"] + j]
-                    if m["flags"] & 0x400 or not ic_in.method_pointer(ti, m):
-                        continue
-                    total_live_in += 1
-                    p2 = ic_out.method_pointer(ti, m)
-                    if p2 and (p2 - ic_out.base) == (ic_in.method_pointer(ti, m) - ic_in.base):
-                        total_live_out += 1
+        for ti, td in enumerate(md.type_defs):
+            for j in range(td["method_count"]):
+                m = md.methods[td["methodStart"] + j]
+                if m["flags"] & 0x400 or not ic_in.method_pointer(ti, m):
+                    continue
+                total_live_in += 1
+                p2 = ic_out.method_pointer(ti, m)
+                if p2 and (p2 - ic_out.base) == (ic_in.method_pointer(ti, m) - ic_in.base):
+                    total_live_out += 1
         print("[ok] live method pointers through dump: %d / %d match" % (total_live_out, total_live_in))
-        assert total_live_in == total_live_out == 341437
+        assert total_live_in == total_live_out, (total_live_in, total_live_out)
 
         # layout equality on a sample class (field offsets from the dumped image)
-        sample = 0
-        for ti, td in enumerate(md.type_defs):
+        sample = None
+        for ti in range(len(md.type_defs)):
             if md.type_name(ti) == "COW.MatchGame":
                 sample = ti
                 break
-        assert sample and ic_in.field_offsets(sample) == ic_out.field_offsets(sample)
+        if sample is None:
+            for ti, td in enumerate(md.type_defs):
+                if td["field_count"] and ic_in.field_offsets_ex(ti)[1] in ("layout", "fieldOffsets"):
+                    sample = ti
+                    break
+        assert sample is not None, "no layout-resolvable type in this metadata"
         fo = ic_out.field_offsets(sample)
-        for j in range(md.type_defs[sample]["field_count"]):
-            f = md.fields[md.type_defs[sample]["fieldStart"] + j]
-            if md.string(f["nameIndex"]) == "m_Match":
-                assert fo[j] == 0x90, hex(fo[j])
-        print("[ok] COW.MatchGame field layout through dump matches (m_Match 0x90 ...)")
+        assert ic_in.field_offsets(sample) == fo, md.type_name(sample)
+        print("[ok] %s field layout through dump matches (%d fields)" % (
+            md.type_name(sample), len(fo)))
 
         # pipeline smoke: dump.cs generation works off the dumped image
         from .dumpers import write_dump_cs, write_script_json
         st = write_dump_cs(ic_out, os.path.join(outdir, "dump.cs"), DEFAULT_BASE)
-        assert st["types"] == 45107 and st["live"] == 341437, st
+        assert st["types"] == len(md.type_defs), st
         print("[ok] dump.cs off the dumped image: %d types, %d fields, %d methods (%d live)" % (
             st["types"], st["fields"], st["methods"], st["live"]))
         e_in.close(); e_out.close()

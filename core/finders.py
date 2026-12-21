@@ -15,24 +15,32 @@ from __future__ import annotations
 import re
 import struct
 
-DEFAULT_VA_BASE = 0xA80AC000
-DEFAULT_CR = 0xA2BAD60
-DEFAULT_MR = 0xA4397F0
-DEFAULT_INITBASE_RVA = 0x7800B9C
-DEFAULT_INITBASE_METHOD = "COW.GameFacade::GetLocalPlayerUserID"
+from . import deps
+
+DEFAULT_VA_BASE = 0xA80AC000  # display base for VA readouts only (never drives discovery)
+_V23_XOR = 0x9E9E9E9E  # v23 masked Il2CppType records (data lo/hi + bits)
 
 _EM_AARCH64 = 0xB7
 _READABLE_KINDS = (0x11, 0x12, 0x55)  # VALUETYPE / CLASS / (generic inst typedef)
 
 _md = None
+_md_arm = None
 
 
 def _capstone():
     global _md
     if _md is None:
-        from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
-        _md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        cap = deps.ensure("capstone", deps.CAPSTONE_SPEC)
+        _md = cap.Cs(cap.CS_ARCH_ARM64, cap.CS_MODE_ARM)
     return _md
+
+
+def _capstone_arm32():
+    global _md_arm
+    if _md_arm is None:
+        cap = deps.ensure("capstone", deps.CAPSTONE_SPEC)
+        _md_arm = cap.Cs(cap.CS_ARCH_ARM, cap.CS_MODE_ARM)
+    return _md_arm
 
 
 def va_display(e, vaddr: int, va_base: int = DEFAULT_VA_BASE) -> int:
@@ -115,6 +123,206 @@ _ADRP = re.compile(r"^(x\d+),\s*#(0x[0-9a-fA-F]+|\d+)$")
 
 
 def derive_initbase(e, rva: int, max_insns: int = 160) -> dict:
+    """Recover the classic IL2CPP init chain from a function entry. Dispatches
+    on the ELF word size: AArch64 uses ADRP+LDR literal pages, ARM32 uses a
+    literal pool with PC = instruction + 8."""
+    if int(getattr(e, "ptr_size", 8) or 8) == 4:
+        return _derive_initbase_arm32(e, rva, max_insns)
+    return _derive_initbase_arm64(e, rva, max_insns)
+
+
+_ARM_LDR_REG = re.compile(
+    r"^(r\d+|lr),\s*\[pc,\s*(r\d+)(?:,\s*lsl\s*#?(\d+))?\]$")
+_ARM_LDR_IMM = re.compile(
+    r"^(r\d+|lr),\s*\[(r\d+|pc|sp|lr)(?:,\s*#(-?(?:0x[0-9a-fA-F]+|\d+)))?\]$")
+_ARM_LDRD = re.compile(
+    r"^(r\d+),\s*(r\d+),\s*\[(r\d+)(?:,\s*#(-?(?:0x[0-9a-fA-F]+|\d+)))?\]$")
+_ARM_ADD_PC = re.compile(r"^(r\d+),\s*pc,\s*(r\d+)$")
+_ARM_CMP = re.compile(r"^(r\d+),\s*#(?:0x[0-9a-fA-F]+|\d+)$")
+
+
+def _derive_initbase_arm32(e, rva: int, max_insns: int = 160) -> dict:
+    """Walk an ARM32 function and recover the IL2CPP init chain:
+        ldr rX,[pc,#imm]  -> literal pool word (PC = addr + 8)
+        add rX,pc,rX      -> literal + PC = absolute address (guard flag)
+        ldr rX,[pc,rX]    -> GOT slot holding InitBase (offset added to PC)
+        ldr rX,[rY]       -> deref InitBase -> Il2CppClass*
+        ldr rX,[rY,#imm]  -> init flag (compared to zero) / StaticClass
+        ldrd rX,rY,[rZ,#imm] -> InitField inside the static_fields block
+    The flag load is told from the StaticClass load by what follows it: the
+    flag result is `cmp`d against zero, the StaticClass result is used as a
+    base register for the next load."""
+    code = e.read(rva, max_insns * 4)
+    if not code:
+        return {"rva": rva, "ok": False, "error": "unmapped RVA 0x%X" % rva,
+                "rows": [], "slot": None, "initbase": None,
+                "staticclass": None, "field_offset": None, "flag_offset": None}
+    md = _capstone_arm32()
+    insns = list(md.disasm(code, rva))
+    regs = {}
+    rows = []
+    slot = None
+    initbase = None
+    staticclass = None
+    field_offset = None
+    flag_offset = None
+    deref_addr = None
+    static_addr = None
+
+    def _next_uses_as_base(rd):
+        """Does the next meaningful instruction consume rd as a load base?"""
+        for j in range(idx + 1, min(idx + 4, len(insns))):
+            n = insns[j]
+            if n.mnemonic in ("ldr", "ldrd", "ldrb", "ldrh", "ldm"):
+                return ("[%s" % rd) in n.op_str or ("[%s," % rd) in n.op_str
+        return False
+
+    def _next_cmps(rd):
+        for j in range(idx + 1, min(idx + 4, len(insns))):
+            n = insns[j]
+            if n.mnemonic in ("cmp", "tst", "teq") and n.op_str.startswith(rd + ","):
+                return True
+            if n.mnemonic in ("ldr", "ldrd", "ldrb", "bl", "b", "bx"):
+                return False
+        return False
+
+    for idx, ins in enumerate(insns):
+        mn, ops = ins.mnemonic, ins.op_str
+        note = ""
+        pc8 = (ins.address + 8) & 0xFFFFFFFF
+        if mn == "ldr":
+            m = _ARM_LDR_REG.match(ops)
+            if m:
+                rd, rm, sh = m.group(1), m.group(2), m.group(3)
+                src = regs.get(rm)
+                if src and "value" in src and src.get("kind") in ("lit", "rel", "addr"):
+                    off = src["value"] << (int(sh) if sh else 0)
+                    addr = (pc8 + off) & 0xFFFFFFFF
+                    val = e.u32(addr)
+                    regs[rd] = {"kind": "got", "slot": addr, "value": val}
+                    if slot is None and val and e.contains_vaddr(val):
+                        slot, initbase = addr, val
+                        note = "GOT slot 0x%X -> InitBase 0x%X" % (addr, val)
+                    else:
+                        note = "GOT slot 0x%X -> 0x%X" % (addr, val)
+                    rows.append({"addr": ins.address, "mnemonic": mn,
+                                 "op_str": ops, "note": note})
+                    continue
+                regs[rd] = {"kind": "unknown"}
+                rows.append({"addr": ins.address, "mnemonic": mn, "op_str": ops, "note": ""})
+                continue
+            m = _ARM_LDR_IMM.match(ops)
+            if m:
+                rd, rn, imm_s = m.group(1), m.group(2), m.group(3)
+                imm = int(imm_s, 0) if imm_s else 0
+                if rn == "pc":
+                    addr = (pc8 + imm) & 0xFFFFFFFF
+                    val = e.u32(addr)
+                    regs[rd] = {"kind": "lit", "value": val}
+                    note = "literal [0x%X] = 0x%X" % (addr, val)
+                else:
+                    src = regs.get(rn)
+                    if src and src.get("kind") == "got":
+                        addr = (src["value"] + imm) & 0xFFFFFFFF
+                        val = e.u32(addr)
+                        if imm == 0 and slot is not None and src.get("slot") == slot:
+                            if deref_addr is None:
+                                deref_addr = addr
+                            regs[rd] = {"kind": "deref", "value": val}
+                            note = "deref InitBase [0x%X]" % addr
+                        else:
+                            regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                            note = "load [0x%X] -> 0x%X" % (addr, val)
+                    elif src and src.get("kind") == "deref":
+                        addr = (src["value"] + imm) & 0xFFFFFFFF
+                        val = e.u32(addr)
+                        if imm != 0 and _next_cmps(rd) and flag_offset is None:
+                            flag_offset = imm
+                            regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                            note = "init flag +0x%X (compared to zero)" % imm
+                        elif imm != 0 and staticclass is None and _next_uses_as_base(rd):
+                            staticclass = imm
+                            static_addr = addr
+                            regs[rd] = {"kind": "static", "value": val, "off": imm}
+                            note = "StaticClass +0x%X (load [0x%X])" % (imm, addr)
+                        elif imm != 0 and staticclass is not None and field_offset is None:
+                            field_offset = imm
+                            regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                            note = "field offset +0x%X (load [0x%X])" % (imm, addr)
+                        else:
+                            regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                            note = "load [0x%X] -> 0x%X" % (addr, val)
+                    elif src and src.get("kind") == "static":
+                        addr = (src["value"] + imm) & 0xFFFFFFFF
+                        val = e.u32(addr)
+                        if imm != 0 and field_offset is None:
+                            field_offset = imm
+                            note = "field offset +0x%X (load [0x%X])" % (imm, addr)
+                        else:
+                            note = "load [0x%X] -> 0x%X" % (addr, val)
+                        regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                    elif src and src.get("kind") in ("addr", "lit", "ptr") and "value" in src:
+                        addr = (src["value"] + imm) & 0xFFFFFFFF
+                        val = e.u32(addr)
+                        regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                        note = "load [0x%X] -> 0x%X" % (addr, val)
+                    else:
+                        regs[rd] = {"kind": "unknown"}
+                rows.append({"addr": ins.address, "mnemonic": mn, "op_str": ops, "note": note})
+                continue
+        elif mn == "ldrd":
+            m = _ARM_LDRD.match(ops)
+            if m:
+                rd, rd2, rn, imm_s = m.group(1), m.group(2), m.group(3), m.group(4)
+                imm = int(imm_s, 0) if imm_s else 0
+                src = regs.get(rn)
+                if src and src.get("kind") == "static":
+                    addr = (src["value"] + imm) & 0xFFFFFFFF
+                    val = e.u32(addr)
+                    if imm != 0 and field_offset is None:
+                        field_offset = imm
+                        note = "field offset +0x%X (ldrd [0x%X] -> 0x%X)" % (imm, addr, val)
+                    else:
+                        note = "ldrd [0x%X] -> 0x%X" % (addr, val)
+                    regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                    if rd2 != "pc":
+                        regs[rd2] = {"kind": "ptr", "value": e.u32(addr + 4), "addr": addr + 4}
+        elif mn == "add":
+            m = _ARM_ADD_PC.match(ops)
+            if m:
+                rd, rm = m.group(1), m.group(2)
+                src = regs.get(rm)
+                if src and "value" in src:
+                    val = (pc8 + src["value"]) & 0xFFFFFFFF
+                    regs[rd] = {"kind": "addr", "value": val}
+                    note = "addr 0x%X" % val
+        elif mn in ("ldrb", "ldrh", "ldrsb", "ldrsh"):
+            m = _ARM_LDR_IMM.match(ops)
+            if m:
+                rd, rn, imm_s = m.group(1), m.group(2), m.group(3)
+                imm = int(imm_s, 0) if imm_s else 0
+                src = regs.get(rn)
+                if src and "value" in src:
+                    addr = (src["value"] + imm) & 0xFFFFFFFF
+                    val = e.u32(addr) & (0xFF if mn == "ldrb" or mn == "ldrsb" else 0xFFFF)
+                    regs[rd] = {"kind": "ptr", "value": val, "addr": addr}
+                    note = "%s [0x%X] = 0x%X" % (mn, addr, val)
+        elif mn in ("bl", "blx"):
+            note = "call %s" % ops
+        rows.append({"addr": ins.address, "mnemonic": mn, "op_str": ops, "note": note})
+        if mn in ("pop", "ldm") and "pc" in ops and field_offset is not None:
+            break
+        if mn == "bx" and ops.strip() == "lr" and field_offset is not None:
+            break
+    ok = slot is not None and initbase is not None
+    return {"rva": rva, "ok": ok, "rows": rows, "slot": slot, "initbase": initbase,
+            "staticclass": staticclass, "field_offset": field_offset,
+            "flag_offset": flag_offset, "deref_addr": deref_addr,
+            "static_addr": static_addr,
+            "error": None if ok else "no GOT slot/InitBase chain found"}
+
+
+def _derive_initbase_arm64(e, rva: int, max_insns: int = 160) -> dict:
     """Walk a function linearly and recover the classic IL2CPP init chain:
         ADRP+LDR xN,[page,#slot]  -> GOT slot holding InitBase
         LDR xM,[xN]               -> deref InitBase
@@ -213,6 +421,178 @@ def derive_initbase(e, rva: int, max_insns: int = 160) -> dict:
             "error": None if ok else "no GOT slot/InitBase chain found"}
 
 
+# ---------------------------------------------------------------- descriptor chain
+# Custom protected builds do not have the classic `InitBase` GOT slot: the
+# singleton accessor loads an Il2CppMethodRef descriptor out of a metadataUsages
+# BSS slot and calls a descriptor resolver. The two struct offsets below are the
+# only non-code facts: they come from the live runtime capture
+# (runtime_codm_1.0.60/RUNTIME_OFFSETS.md, custom 0x434F446D Il2CppClass layout),
+# because the resolver itself is runtime-decrypted on disk.
+_V23_DESC_CLASS_OFF = 0x18          # Il2CppMethodRef -> holder Il2CppClass*
+_V23_DESC_STATIC_FIELDS_OFF = 0x78  # custom Il2CppClass -> static_fields
+_A64_ADRP_LDR = re.compile(
+    r"^(x\d+|w\d+),\s*\[(x\d+)(?:,\s*#(-?(?:0x[0-9a-fA-F]+|\d+)))?\]!?$")
+_DESCRIPTOR_METHOD_NAMES = ("get_LocalPlayerDS", "get_Instance")
+
+
+def _in_image(e, vaddr: int) -> bool:
+    """True when `vaddr` falls in a PT_LOAD extent, including the BSS tail
+    (memsz > filesz). contains_vaddr only covers file-backed bytes, which is
+    wrong for metadataUsages slots living in .bss."""
+    if not vaddr:
+        return False
+    for s in e.segments:
+        if s.vaddr <= vaddr < s.vaddr + s.memsz:
+            return True
+    return False
+
+
+def _a64_usage_slot(insns):
+    """First `adrp xR,#page` + `ldr xN,[xR,#imm]` pair -> (slot RVA, index, base
+    register). A load off an ADRP page is a global/metadata-usage slot."""
+    pages = {}
+    for i, ins in enumerate(insns):
+        if ins.mnemonic == "adrp":
+            parts = [t.strip() for t in ins.op_str.split(",", 1)]
+            if len(parts) == 2:
+                try:
+                    pages[parts[0]] = int(parts[1].lstrip("#"), 0)
+                except ValueError:
+                    pass
+        elif ins.mnemonic == "ldr":
+            m = _A64_ADRP_LDR.match(ins.op_str)
+            if m and m.group(2) in pages:
+                imm = int(m.group(3), 0) if m.group(3) else 0
+                return (pages[m.group(2)] + imm) & 0xFFFFFFFF, i, m.group(2)
+    return None, -1, None
+
+
+def _a64_tail_field_offset(e, tail_rva):
+    """First 64-bit load in the tail accessor whose base is not an ADRP page,
+    carrying a non-zero displacement: the singleton field read."""
+    md = _capstone()
+    pages = set()
+    for ins in md.disasm(e.read(tail_rva, 192), tail_rva):
+        if ins.mnemonic == "adrp":
+            parts = [t.strip() for t in ins.op_str.split(",", 1)]
+            if parts:
+                pages.add(parts[0])
+        elif ins.mnemonic == "ldr":
+            m = _A64_ADRP_LDR.match(ins.op_str)
+            if not m or m.group(2) in pages:
+                continue
+            imm = int(m.group(3), 0) if m.group(3) else 0
+            if 0 < imm < 0x10000:
+                return imm
+    return None
+
+
+def derive_descriptor_chain(ic, max_candidates: int = 4000) -> dict:
+    """v23+ protected build: recover the descriptor-based InitBase chain.
+
+    trigger accessor -> `adrp`+`ldr` gives the metadataUsages BSS slot RVA; the
+    following `bl` is the descriptor resolver; the tail `b` is the singleton
+    field accessor whose first displaced load gives the field offset; the usage
+    index is found by scanning MR's metadataUsages array for the slot RVA.
+
+    Returns None when the build has no such chain (v29+ or no match)."""
+    e, md = ic.e, ic.md
+    if getattr(md, "version", 0) > 24:
+        return None
+    ps = int(getattr(ic, "ps", 8) or 8)
+    if ps != 8:
+        return None
+    MR = int(getattr(ic, "mr", 0) or 0)
+    if not MR:
+        return None
+    usages_ptr = e.ptr(MR + 15 * ps)
+    usages_count = e.u32(MR + 14 * ps)
+    if not (usages_ptr and e.contains_vaddr(usages_ptr) and usages_count):
+        return None
+    cap = _capstone()
+    usage_dest = None
+    checked = 0
+    # Try get_LocalPlayerDS candidates before get_Instance so the singleton
+    # accessor that carries the field read wins deterministically.
+    for want in _DESCRIPTOR_METHOD_NAMES:
+        for ti, td in enumerate(md.type_defs):
+            if td["method_count"] == 0:
+                continue
+            for j in range(td["method_count"]):
+                m = md.methods[td["methodStart"] + j]
+                if md.string(m["nameIndex"]) != want:
+                    continue
+                checked += 1
+                if checked > max_candidates * 8:
+                    break
+                ptr = ic.method_pointer(ti, m)
+                if not ptr:
+                    continue
+                rva = ic.method_rva(ptr)
+                if not e.contains_vaddr(rva):
+                    continue
+                insns = list(cap.disasm(e.read(rva, 128), rva))
+                slot, at, base_reg = _a64_usage_slot(insns)
+                if slot is None or not _in_image(e, slot):
+                    continue
+                # helper: first `bl` after the usage load
+                helper = None
+                for n in insns[at + 1:at + 4]:
+                    if n.mnemonic == "bl":
+                        try:
+                            helper = int(n.op_str.strip().lstrip("#"), 0)
+                        except ValueError:
+                            helper = None
+                        break
+                # tail: unconditional branch to the singleton accessor
+                tail = None
+                for n in insns[at + 1:]:
+                    if n.mnemonic == "b":
+                        try:
+                            tail = int(n.op_str.strip().lstrip("#"), 0)
+                        except ValueError:
+                            tail = None
+                        break
+                if not (helper and tail and _in_image(e, helper) and _in_image(e, tail)):
+                    continue
+                field_offset = _a64_tail_field_offset(e, tail)
+                if field_offset is None:
+                    continue
+                # usage index: metadataUsages[d] == slot RVA (built once)
+                if usage_dest is None:
+                    usage_dest = {}
+                    for d in range(usages_count):
+                        v = e.ptr(usages_ptr + d * ps)
+                        if v and v not in usage_dest:
+                            usage_dest[v] = d
+                dest = usage_dest.get(slot)
+                if dest is None:
+                    continue
+                return {
+                "kind": "descriptor",
+                "ok": True,
+                "rva": rva,
+                "method": "%s::%s" % (md.type_name(ti), md.string(m["nameIndex"])),
+                "slot": slot,
+                "initbase": slot,
+                "dest": dest,
+                "usages_ptr": usages_ptr,
+                "usages_count": usages_count,
+                "bss_base": slot - dest * ps,
+                "helper": helper,
+                "tail": tail,
+                "desc_class": _V23_DESC_CLASS_OFF,
+                "staticclass": _V23_DESC_STATIC_FIELDS_OFF,
+                "field_offset": field_offset,
+                "flag_offset": None,
+                "deref_addr": None,
+                "static_addr": None,
+                "error": None,
+                "rows": [],
+            }
+    return None
+
+
 def format_initbase(res: dict, va_base: int = DEFAULT_VA_BASE) -> str:
     lines = []
     head = "[*] InitBase derivation — RVA 0x%X" % res["rva"]
@@ -239,6 +619,122 @@ def format_initbase(res: dict, va_base: int = DEFAULT_VA_BASE) -> str:
 
 
 # ====================================================================== registrations
+def _decode_type_slot(e, tptr: int, ps: int, v23: bool, ntd: int = 0):
+    """(data, bits) of an Il2CppType record. v23 builds may mask the whole
+    record with XOR 0x9E9E9E9E or keep a masked shadow copy at +0x10000; plain
+    (relocation-resolved), masked and shadow forms are validated on the payload
+    so a random byte pattern cannot pass on kind alone."""
+    b = e.read(tptr, ps + 4)
+    if len(b) < ps + 4:
+        return (0, 0)
+    if ps == 8:
+        raw_data = struct.unpack_from("<Q", b, 0)[0]
+        bits = struct.unpack_from("<I", b, 8)[0]
+        mask = _V23_XOR | (_V23_XOR << 32)
+    else:
+        raw_data = struct.unpack_from("<I", b, 0)[0]
+        bits = struct.unpack_from("<I", b, 4)[0]
+        mask = _V23_XOR
+    data = e.uptr(tptr)
+
+    def _ok(d, bt):
+        k = (bt >> 16) & 0xFF
+        if not (1 <= k <= 0x1F):
+            return False
+        if v23 and ntd:
+            if k in (0x11, 0x12) and not (0 <= d < ntd):
+                return False
+            if k in (0x14, 0x15, 0x1D, 0x0F, 0x10) and not (
+                    0 < d < (1 << 32) and e.contains_vaddr(d)):
+                return False
+            if k in (0x13, 0x1E) and not (0 <= d < 0x100000):
+                return False
+        return True
+
+    if not v23:
+        return data, bits
+    if _ok(data, bits):
+        return data, bits
+    xd, xb = raw_data ^ mask, bits ^ _V23_XOR
+    if _ok(xd, xb):
+        return xd, xb
+    sp = tptr + 0x10000
+    if e.contains_vaddr(sp):
+        sb = e.read(sp, ps + 4)
+        if len(sb) == ps + 4:
+            if ps == 8:
+                sraw = struct.unpack_from("<Q", sb, 0)[0]
+                sbits = struct.unpack_from("<I", sb, 8)[0]
+            else:
+                sraw = struct.unpack_from("<I", sb, 0)[0]
+                sbits = struct.unpack_from("<I", sb, 4)[0]
+            sx, sxb = sraw ^ mask, sbits ^ _V23_XOR
+            if _ok(sx, sxb):
+                return sx, sxb
+            sd = e.uptr(sp)
+            if _ok(sd, sbits):
+                return sd, sbits
+    return (0, 0)
+
+
+def _v23_method_pointer_count(md) -> int:
+    """Number of v23 methods that carry a methodPointers slot (methodIndex != -1)."""
+    return sum(1 for m in md.methods if m.get("methodIndex", 0xFFFFFFFF) != 0xFFFFFFFF)
+
+
+def find_code_registration_v23(e, md) -> list[dict]:
+    """v23 Il2CppCodeRegistration: eight (count, pointer) pairs starting with
+    the global methodPointers array, whose count equals the number of methods
+    with a valid methodIndex. Scan writable segments for that count, require
+    the array mapped and a sample of entries landing in executable segments."""
+    ps = int(getattr(e, "ptr_size", 8) or 8)
+    count = _v23_method_pointer_count(md)
+    if count <= 0:
+        return []
+    pat = struct.pack("<I", count)
+    out = []
+    for seg in e.segments:
+        if not seg.writable:
+            continue
+        pos, end = seg.offset, seg.offset + seg.filesz
+        while True:
+            hit = e.data.find(pat, pos, end)
+            if hit < 0:
+                break
+            pos = hit + 1
+            if hit % ps:
+                continue
+            va = e.offset_to_vaddr(hit)
+            if va is None:
+                continue
+            tbl = e.ptr(va + ps)
+            if not (tbl and e.contains_vaddr(tbl)):
+                continue
+            idxs = sorted({0, 1, 2, count // 4, count // 2, (3 * count) // 4, count - 1})
+            good = tot = 0
+            for ix in idxs:
+                if not (0 <= ix < count):
+                    continue
+                v = e.ptr(tbl + ix * ps)
+                tot += 1
+                if v and e.is_exec_vaddr(v):
+                    good += 1
+            if not tot or good < max(1, (tot * 2) // 3):
+                continue
+            pairs_ok = 0
+            for k in range(1, 8):
+                c = e.u32(va + (2 * k) * ps)
+                p = e.ptr(va + (2 * k + 1) * ps)
+                if c == 0 or (p and e.contains_vaddr(p)):
+                    pairs_ok += 1
+            if pairs_ok < 6:
+                continue
+            out.append({"va": va, "method_pointers": tbl, "count": count,
+                        "pairs_ok": pairs_ok, "score": (good, pairs_ok)})
+    out.sort(key=lambda c: c["score"], reverse=True)
+    return out
+
+
 def find_code_registration(e, md) -> list[dict]:
     """Scan writable segments for Il2CppCodeRegistration:
     count at +15*ps (image count 49 on MAX v8a; 4-byte count), +0x7c zero on
@@ -304,7 +800,8 @@ def find_metadata_registration(e, md) -> list[dict]:
     ps = int(getattr(e, "ptr_size", 8) or 8)
     if td_count <= 0:
         return []
-    sample = [ti for ti in (0, 1, 2, 3, 10, 100, 1000, 5000, 20000, 40000) if ti < td_count]
+    v23 = getattr(md, "version", 0) <= 24
+    sample = sorted({min(td_count - 1, (td_count * k) // 24) for k in range(24)})
     pat = struct.pack("<I", td_count)
     out = []
     for seg in e.segments:
@@ -334,7 +831,7 @@ def find_metadata_registration(e, md) -> list[dict]:
             sz = e.ptr(va + 13 * ps)
             if not (fo and e.contains_vaddr(fo) and sz and e.contains_vaddr(sz)):
                 continue
-            good = 0
+            good = tested = 0
             for ti in sample:
                 byv = md.type_defs[ti]["byvalTypeIndex"]
                 if not (0 <= byv < tc):
@@ -342,12 +839,12 @@ def find_metadata_registration(e, md) -> list[dict]:
                 tptr = e.ptr(tp + byv * ps)
                 if not (tptr and e.contains_vaddr(tptr)):
                     continue
-                data = e.ptr(tptr)
-                bits = e.u32(tptr + ps)
+                tested += 1
+                data, bits = _decode_type_slot(e, tptr, ps, v23, td_count)
                 if data == ti and ((bits >> 16) & 0xFF) in _READABLE_KINDS:
                     good += 1
-            if good >= min(8, len(sample)):
-                out.append({"va": va, "good": good, "sampled": len(sample),
+            if tested >= 4 and good >= max(3, (tested * 3) // 5):
+                out.append({"va": va, "good": good, "sampled": tested,
                             "types_count": tc, "types_ptr": tp, "field_offsets": fo,
                             "sizes_ptr": sz, "score": good})
     out.sort(key=lambda c: c["score"], reverse=True)
@@ -355,7 +852,10 @@ def find_metadata_registration(e, md) -> list[dict]:
 
 
 def find_registrations(e, md) -> dict:
-    crs = find_code_registration(e, md)
+    if getattr(md, "version", 0) <= 24:
+        crs = find_code_registration_v23(e, md)
+    else:
+        crs = find_code_registration(e, md)
     mrs = find_metadata_registration(e, md)
     return {"cr": crs, "mr": mrs,
             "cr_best": crs[0]["va"] if crs else None,
@@ -363,17 +863,39 @@ def find_registrations(e, md) -> dict:
 
 
 # ====================================================================== method lookup
-def _method_pointer_fast(ic, mo, m) -> int:
+def _method_pointer_fast(ic, mo, m, ti=None) -> int:
+    if getattr(ic.md, "version", 0) <= 24:
+        return ic.method_pointer(ti, m) if ti is not None else 0
     rid = m["token"] & 0xFFFFFF
     if rid < 1 or rid > mo["count"]:
         return 0
     return ic.e.ptr(mo["ptbl"] + (rid - 1) * ic.ps)
 
 
+def _rva_to_method_v23(ic, rva: int):
+    md = ic.md
+    mp = getattr(ic, "_v23_mp", None)
+    if not mp:
+        return None
+    ptr = rva + ic.base
+    mi = ic._v23_ptr_index().get(ptr)
+    if mi is None:
+        return None
+    hit = ic._v23_method_by_index().get(mi)
+    if not hit:
+        return None
+    ti, m = hit
+    return {"ti": ti, "type": md.type_name(ti),
+            "name": md.string(m["nameIndex"]), "rva": rva, "ptr": ptr,
+            "token": m["token"]}
+
+
 def rva_to_method(ic, rva: int):
     """Resolve a function RVA back to its metadata method (first live match)."""
     md = ic.md
     base = ic.base
+    if getattr(md, "version", 0) <= 24:
+        return _rva_to_method_v23(ic, rva)
     for ti, td in enumerate(md.type_defs):
         mc = td["method_count"]
         if not mc:
@@ -384,7 +906,7 @@ def rva_to_method(ic, rva: int):
             continue
         for j in range(mc):
             m = md.methods[td["methodStart"] + j]
-            ptr = _method_pointer_fast(ic, mo, m)
+            ptr = _method_pointer_fast(ic, mo, m, ti)
             if ptr and (ptr - base) == rva:
                 return {"ti": ti, "type": md.type_name(ti),
                         "name": md.string(m["nameIndex"]), "rva": rva, "ptr": ptr,

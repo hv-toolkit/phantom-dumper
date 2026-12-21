@@ -177,8 +177,7 @@ def write_dump_cs(ic, path: str, va_base: int = DEFAULT_VA_BASE, progress=None) 
         for ii in range(n_img):
             imgname = md.image_name(ii)
             im = md.images[ii]
-            ts, tc = im["typeStart"], im["typeCount"]
-            for ti in range(ts, min(len(md.type_defs), ts + tc)):
+            for ti in md.image_type_indices(im):
                 seen[ti] = True
                 td = md.type_defs[ti]
                 buf.w(f"// Dll : {imgname}\r\n")
@@ -268,8 +267,7 @@ def write_script_json(ic, path: str, va_base: int = DEFAULT_VA_BASE, progress=No
         buf.w("\ufeff{\r\n  \"ScriptMethod\": [\r\n")
         first = True
         for ii, im in enumerate(md.images):
-            ts, tc = im["typeStart"], im["typeCount"]
-            for ti in range(ts, min(len(md.type_defs), ts + tc)):
+            for ti in md.image_type_indices(im):
                 td = md.type_defs[ti]
                 mc = td["method_count"]
                 if not mc:

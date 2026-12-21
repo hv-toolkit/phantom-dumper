@@ -1,5 +1,11 @@
 # language: Python 3.11, file: tools/build_offsets.py
-# Line-by-line rewrite of the canonical v7 Offsets.hpp with MAX v8a offsets.
+# Offsets.hpp builder:
+#   - build_for(ic, out_path, label) ALWAYS builds the generic metadata-driven
+#     header for every target, including the MAX 2.135.1 v8a reference pair:
+#     BASE constants plus one constant per resolved non-literal field, grouped
+#     per type (all field offsets a cheat needs).
+#   - rewrite()/build() keep the legacy canonical-template rewrite for the
+#     locked 401-label reference artifact and the template lock tests.
 # NEW_OFFSETS: label index -> MAX field offset (from metadata layout + binary registration).
 # Labels omitted here keep the canonical v7 value (runtime-only / unresolved).
 import hashlib
@@ -221,5 +227,242 @@ def build(out_path=OUT, verbose=True):
     return out_path, h
 
 
+# --------------------------------------------------------------- generic builder
+# Any target that is not the locked MAX v8a reference pair gets a generic
+# Offsets.hpp: BASE constants (registration VAs, type table, InitBase chain when
+# derivable) plus one constant per resolved non-literal field, grouped by type.
+# Types whose layout is unresolved are skipped (no fabricated offsets).
+
+_CPP_KEYWORDS = frozenset("""
+alignas alignof and and_eq asm auto bitand bitor bool break case catch char
+char16_t char32_t class compl const constexpr const_cast continue decltype
+default delete do double dynamic_cast else enum explicit export extern false
+float for friend goto if inline int long mutable namespace new noexcept not
+not_eq nullptr operator or or_eq private protected public register
+reinterpret_cast return short signed sizeof static static_assert static_cast
+struct switch template this thread_local throw true try typedef typeid
+typename union unsigned using virtual void volatile wchar_t while xor xor_eq
+""".split())
+
+# Known init-chain probe: the classic Free Fire accessor is present in MAX and
+# FFN metadata; the offsets are still read out of the binary, never assumed.
+_INIT_METHOD_PROBES = ("COW.GameFacade::GetLocalPlayerUserID",)
+
+
+def _ident(text, fallback='x'):
+    """C++-safe identifier from a metadata name."""
+    s = re.sub(r'_+', '_', re.sub(r'[^0-9A-Za-z_]', '_', text or '')).strip('_')
+    if not s:
+        s = fallback
+    if s[0].isdigit():
+        s = '_' + s
+    if s in _CPP_KEYWORDS:
+        s += '_'
+    return s
+
+
+def _comment(text):
+    return ' '.join((text or '?').split())
+
+
+def is_reference_target(ic):
+    """True only for the locked MAX 2.135.1 v8a reference pair
+    (CR 0xA2BAD60, MR 0xA4397F0, 45,107 type defs, 64-bit)."""
+    try:
+        return (int(getattr(ic, 'cr', 0)) == 0xA2BAD60
+                and int(getattr(ic, 'mr', 0)) == 0xA4397F0
+                and len(ic.md.type_defs) == 45107
+                and int(getattr(ic, 'ps', 0)) == 8)
+    except Exception:
+        return False
+
+
+def derive_initbase_chain(ic):
+    """Probe for a known init-chain method and walk its ADRP/LDR chain
+    (finders.derive_initbase). When the build has no classic InitBase GOT slot
+    (protected v23+ runtime), fall back to the metadataUsages descriptor chain
+    (finders.derive_descriptor_chain). Returns the result dict or None."""
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    from core import finders
+    for query in _INIT_METHOD_PROBES:
+        try:
+            m = finders.resolve_method(ic, query)
+        except Exception:
+            m = None
+        if not m or not m.get('rva'):
+            continue
+        try:
+            res = finders.derive_initbase(ic.e, m['rva'])
+        except Exception:
+            res = None
+        if not res or not res.get('ok') or res.get('initbase') is None:
+            continue
+        res['method'] = '%s::%s' % (m.get('type', '?'), m.get('name', '?'))
+        return res
+    try:
+        desc = finders.derive_descriptor_chain(ic)
+    except Exception:
+        desc = None
+    if desc and desc.get('ok'):
+        return desc
+    return None
+
+
+def _type_kind(ic, ti):
+    if ic.is_enum(ti):
+        return 'enum'
+    if ic.is_valuetype(ti):
+        return 'struct'
+    if ic.is_interface(ti):
+        return 'interface'
+    return 'class'
+
+
+def _base_lines(ic):
+    md, L = ic.md, ic.L
+    out = ['    //  BASE']
+    out.append('    static constexpr uintptr_t Il2Cpp = 0x0;  // il2cpp module base address (runtime - fill at launch)')
+    out.append('    static constexpr uintptr_t UnityCpp = 0x0;  // UnityPlayer module base address (runtime)')
+    out.append('    static constexpr uintptr_t CodeRegistration = 0x%X;  // Il2CppCodeRegistration (image VA)' % ic.cr)
+    out.append('    static constexpr uintptr_t MetadataRegistration = 0x%X;  // Il2CppMetadataRegistration (image VA)' % ic.mr)
+    out.append('    static constexpr uintptr_t TypesTable = 0x%X;  // Il2CppMetadataRegistration.types table' % L.ptr_ty)
+    out.append('    static constexpr uintptr_t TypeCount = 0x%X;  // %d types in the registration table' % (L.type_count, L.type_count))
+    out.append('    static constexpr uintptr_t FieldOffsetsTable = 0x%X;  // per-type fieldOffsets pointer table' % L.field_offsets_ptr)
+    ib = derive_initbase_chain(ic)
+    if ib and ib.get('kind') == 'descriptor':
+        out.append('    static constexpr uintptr_t InitBase = 0x%X;  // metadataUsage %d descriptor slot (BSS) via %s (RVA 0x%X)'
+                   % (ib['slot'], ib['dest'], ib['method'], ib['rva']))
+        out.append('    static constexpr uintptr_t InitBaseGOT = 0x%X;  // descriptor slot address; *slot = Il2CppMethodRef' % ib['slot'])
+        out.append('    static constexpr uintptr_t InitHelper = 0x%X;  // descriptor resolver called with the slot value' % ib['helper'])
+        out.append('    static constexpr uintptr_t InitDescriptorClass = 0x%X;  // Il2CppMethodRef -> holder Il2CppClass*' % ib['desc_class'])
+        out.append('    static constexpr uintptr_t StaticClass = 0x%X;  // custom Il2CppClass (0x434F446D) static_fields' % ib['staticclass'])
+        out.append('    static constexpr uintptr_t InitField = 0x%X;  // singleton accessor load [instance + offset]' % ib['field_offset'])
+        out.append('    static constexpr uintptr_t InitTail = 0x%X;  // singleton field accessor (tail branch target)' % ib['tail'])
+        out.append('    static constexpr uintptr_t UsageDest = 0x%X;  // metadataUsages index of the descriptor slot' % ib['dest'])
+        out.append('    static constexpr uintptr_t MetadataUsagesTable = 0x%X;  // metadataUsages pointer array (MR + 15*ps)' % ib['usages_ptr'])
+        out.append('    static constexpr uintptr_t MetadataUsageSlots = 0x%X;  // BSS usage slot array = slot - dest*ps' % ib['bss_base'])
+    elif ib:
+        out.append('    static constexpr uintptr_t InitBase = 0x%X;  // InitBase global via %s (RVA 0x%X)'
+                   % (ib['initbase'], ib['method'], ib['rva']))
+        if ib.get('slot'):
+            out.append('    static constexpr uintptr_t InitBaseGOT = 0x%X;  // GOT slot holding InitBase' % ib['slot'])
+        if ib.get('staticclass') is not None:
+            out.append('    static constexpr uintptr_t StaticClass = 0x%X;  // Static-class pointer offset for the InitBase chain' % ib['staticclass'])
+        if ib.get('field_offset') is not None:
+            out.append('    static constexpr uintptr_t InitField = 0x%X;  // field offset read after the static-class deref' % ib['field_offset'])
+        if ib.get('flag_offset') is not None:
+            out.append('    static constexpr uintptr_t InitFlag = 0x%X;  // init-flag byte offset' % ib['flag_offset'])
+    else:
+        note = '  // not derived: no InitBase chain found in this image'
+        for name in ('InitBase', 'InitBaseGOT', 'StaticClass', 'InitField', 'InitFlag'):
+            out.append('    static constexpr uintptr_t %s = 0x0;%s' % (name, note))
+    return out
+
+
+def generic_build(ic, out_path, label=None, verbose=True):
+    """Write an Offsets.hpp for any target from metadata layout + binary
+    registration. Returns (path, sha256)."""
+    import time
+    md = ic.md
+    ps = int(getattr(ic, 'ps', 8) or 8)
+    if not label:
+        label = '%s (metadata v%d / %d-bit)' % (
+            os.path.basename(getattr(ic.e, 'path', '') or 'libil2cpp.so'), md.version, ps * 8)
+    lines = ['// Auto-generated by Phantom Dumper - %s' % _comment(label),
+             '// Source: Phantom Dumper Native IL2CPP Dumper (%s + global-metadata v%d)'
+             % (os.path.basename(getattr(ic.e, 'path', '') or 'libil2cpp.so'), md.version),
+             '#pragma once',
+             '#include <cstdint>',
+             '',
+             'class Offsets {',
+             'public:']
+    lines.extend(_base_lines(ic))
+    used = set()
+    n_types = n_fields = n_skipped = 0
+    t0 = time.time()
+    for ti in range(len(md.type_defs)):
+        td = md.type_defs[ti]
+        fc = td['field_count']
+        if not fc:
+            continue
+        offs, source = ic.field_offsets_ex(ti)
+        if source == 'stride' or not offs:
+            n_skipped += 1
+            continue
+        full = md.type_name(ti)
+        tident = _ident(full, 'Type%d' % ti)
+        block = []
+        for j in range(min(fc, len(offs))):
+            f = md.fields[td['fieldStart'] + j]
+            data, bits = ic.L.tinfo(f['typeIndex'])
+            attrs = bits & 0xFFFF
+            if attrs & 0x40:  # literal
+                continue
+            fname = md.string(f['nameIndex'])
+            if not fname:
+                continue
+            ident = '%s_%s' % (tident, _ident(fname, 'field%d' % j))
+            base_ident, k = ident, 2
+            while ident in used:
+                ident = '%s_%d' % (base_ident, k)
+                k += 1
+            used.add(ident)
+            scope = 'static' if attrs & 0x10 else 'instance'
+            block.append('    static constexpr uintptr_t %s = 0x%X;  // %s (%s)'
+                         % (ident, offs[j], _comment(ic.name_of(data, bits)), scope))
+        if not block:
+            continue
+        lines.append('')
+        lines.append('    // %s (%s)' % (_comment(full), _type_kind(ic, ti)))
+        lines.extend(block)
+        n_types += 1
+        n_fields += len(block)
+    lines.append('')
+    lines.append('};')
+    data = ('\r\n'.join(lines) + '\r\n').encode('utf-8')
+    parent = os.path.dirname(os.path.abspath(out_path))
+    os.makedirs(parent, exist_ok=True)
+    with open(out_path, 'wb') as fh:
+        fh.write(data)
+    h = hashlib.sha256(data).hexdigest()
+    if verbose:
+        print('wrote %s  bytes=%d  CRLF=%d  sha256=%s' % (out_path, len(data), data.count(b'\r\n'), h))
+        print('generic Offsets.hpp: %d types, %d fields, %d types skipped (unresolved layout) in %.1fs'
+              % (n_types, n_fields, n_skipped, time.time() - t0))
+    return out_path, h
+
+
+REFERENCE_LABEL = 'Free Fire MAX 2.135.1 (v8a / 64-bit)'
+
+
+def build_for(ic, out_path, label=None, verbose=True):
+    """Always build the full generic metadata-driven Offsets.hpp for every
+    target (the locked MAX v8a pair included). The canonical 401-label template
+    stays a legacy artifact covered by rewrite()/build()."""
+    if label is None and is_reference_target(ic):
+        label = REFERENCE_LABEL
+    return generic_build(ic, out_path, label=label, verbose=verbose)
+
+
+def main(argv=None):
+    """CLI: rebuild the generic Offsets.hpp for the default MAX pair (or the
+    pair pointed to by input/libil2cpp.so + input/global-metadata.dat)."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    so = args[0] if len(args) > 0 else os.path.join(ROOT, 'input', 'libil2cpp.so')
+    md_p = args[1] if len(args) > 1 else os.path.join(ROOT, 'input', 'global-metadata.dat')
+    out_path = args[2] if len(args) > 2 else OUT
+    label = args[3] if len(args) > 3 else None
+    from core.elf import Elf
+    from core.metadata import Metadata
+    from core.il2cpp import Il2Cpp
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    ic = Il2Cpp(Elf(so), Metadata(md_p))
+    path, digest = build_for(ic, out_path, label=label, verbose=True)
+    print('offsets: %s  sha256=%s' % (path, digest))
+    return 0
+
+
 if __name__ == '__main__':
-    build()
+    raise SystemExit(main())

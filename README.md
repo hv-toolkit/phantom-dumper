@@ -4,7 +4,7 @@
 
 # Phantom Dumper
 
-**🧬 Universal IL2CPP dumper for ELF64 `arm64-v8a` and ELF32 `armeabi-v7a` binaries — static dumps, live memory capture, XAPK import, IDA Pro bridge and a 401-label `Offsets.hpp` builder behind a 10-tab desktop GUI.**
+**🧬 Standalone universal IL2CPP dumper for ELF64 `arm64-v8a` and ELF32 `armeabi-v7a` binaries — static dumps, live memory capture, XAPK import, IDA Pro bridge and a full metadata-driven `Offsets.hpp` builder for every target behind a 10-tab desktop GUI.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/hv-toolkit/phantom-dumper/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](https://github.com/hv-toolkit/phantom-dumper/actions/workflows/ci.yml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/hv-toolkit/phantom-dumper/codeql.yml?branch=main&label=CodeQL&logo=github&style=for-the-badge)](https://github.com/hv-toolkit/phantom-dumper/actions/workflows/codeql.yml)
@@ -51,39 +51,41 @@
 
 - 🧩 **One pointer-size-generic engine.** The same code parses ELF64 AArch64 and ELF32 ARM, reconstructs class layouts for both pointer sizes (8-byte on v8a, 4-byte on v7a) and emits the full static set for either ABI.
 - 🔎 **No hardcoded registration tables.** `core.finders.find_registrations()` discovers `Il2CppCodeRegistration` and `Il2CppMetadataRegistration` per binary, so new builds work without recompiling offsets into the tool.
-- 🔐 **Metadata v29–v31 with ACE support.** Packed/encrypted `global-metadata.dat` (marker `0x12724394`: XOR-0x66 stripes + AES-128-CBC block) is decoded in memory; plain v29–v31 files load directly.
-- 📌 **Reproducible, hash-locked outputs.** The Free Fire MAX 2.135.1 reference set and the canonical `Offsets.hpp` template are pinned by SHA-256 and checked by dedicated verifiers and offline unit tests.
+- 🔐 **Metadata v23–v31 with ACE support.** Packed/encrypted `global-metadata.dat` (marker `0x12724394`: XOR-0x66 stripes + AES-128-CBC block) is decoded in memory; plain v23–v31 files load directly (v23 stock and compact mobile profiles auto-detected per file).
+- 📌 **Reproducible, hash-locked outputs.** The Free Fire MAX 2.135.1 reference set (including the full generic `Offsets.hpp`) is pinned by SHA-256 and checked by dedicated verifiers and offline unit tests; the canonical 401-label template remains a locked legacy fixture.
 - 🖥️ **Desktop GUI plus scriptable CLI.** Ten tkinter tabs share one engine with the `tools/` scripts and `python -m core.*` entry points.
-- ✅ **Built-in verification.** A 44-check GUI selftest, 13 offline unit tests, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
+- 📦 **Zero-setup dependencies.** Missing `capstone==5.0.7` or an ACE AES backend (`cryptography` / `pycryptodome`) is pip-installed on first use through `core/deps.py`; if pip cannot run (offline, PEP 668) the dump still completes with InitBase marked not derived.
+- ✅ **Built-in verification.** A 44-check GUI selftest, 23 offline unit tests, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
 
 ### 📊 At a glance
 
 | | |
 |---|---|
 | 🎯 **Targets** | Unity IL2CPP — `arm64-v8a` (ELF64) · `armeabi-v7a` (ELF32) |
-| 🧾 **Metadata** | `global-metadata.dat` v29–v31 (+ ACE marker `0x12724394`) |
+| 🧾 **Metadata** | `global-metadata.dat` v23–v31 (+ ACE marker `0x12724394`) |
 | 📦 **Inputs** | `libil2cpp.so` + `global-metadata.dat` · XAPK / APK / APKS / ZIP |
 | 📄 **Outputs** | `dump.cs` · `script.json` · `stringliteral.json` · `il2cpp.h` · `Offsets.hpp` |
 | 🖥️ **Interface** | 10-tab tkinter GUI + CLI (`tools/`, `python -m core.*`) |
-| 🧪 **Tests** | 44-check selftest · 13 offline unit tests · locked SHA-256 baselines |
+| 🧪 **Tests** | 44-check selftest · 23 offline unit tests · locked SHA-256 baselines |
 | ⚖️ **License** | MIT © 2026 hv-toolkit |
 
 ### 🧠 How it works in one paragraph
 
-`core.elf` parses the loaded binary (segments, dynamic table, relocations, ASLR bias). `core.metadata` (plus `core.ace` when needed) parses `global-metadata.dat`. `core.layout` rebuilds instance sizes and field offsets from metadata; `core.il2cpp` binds both into a runtime view (CR → modules → method pointers → types/fields/methods). `core.dumpers` writes `dump.cs`, `script.json`, `stringliteral.json` and `il2cpp.h`; `tools/build_offsets.py` rewrites the canonical template into the 401-label `Offsets.hpp` for the MAX reference build. The GUI, the CLI tools and the live-process dumper all sit on that same engine.
+`core.elf` parses the loaded binary (segments, dynamic table, relocations, ASLR bias). `core.metadata` (plus `core.ace` when needed) parses `global-metadata.dat`. `core.layout` rebuilds instance sizes and field offsets from metadata; `core.il2cpp` binds both into a runtime view (CR → modules → method pointers → types/fields/methods). `core.dumpers` writes `dump.cs`, `script.json`, `stringliteral.json` and `il2cpp.h`; `tools/build_offsets.py` builds a full generic metadata-driven `Offsets.hpp` for every target (the MAX reference pair included), one constant per resolved non-literal field offset; the locked 401-label template remains a legacy unit-test fixture. The GUI, the CLI tools and the live-process dumper all sit on that same engine.
 
 <a id="status"></a>
 
 ### 📋 Project status
 
 - [x] Pointer-generic ELF32/ELF64 engine
-- [x] Metadata v29–v31 parser + ACE decoder
+- [x] Metadata v23–v31 parser + ACE decoder
+- [x] Runtime dependency auto-install (`core/deps.py`)
 - [x] 10-tab GUI with Auto Dump pipeline
 - [x] XAPK / APK / APKS / ZIP importer (dual-ABI)
 - [x] Live memory capture (`core.memdump`)
 - [x] IDA Pro bridge + cross-check + MCP pull
-- [x] 401-label `Offsets.hpp` builder + locked template
-- [x] 13 unit tests · 44-check selftest · locked hash baselines
+- [x] full metadata-driven `Offsets.hpp` builder (every target, MAX included) + locked legacy template
+- [x] 23 unit tests · 44-check selftest · locked hash baselines
 - [x] CI (Windows + Ubuntu) · CodeQL · Dependabot · issue/PR templates
 - [x] Docs, MIT license, citation, security policy, code of conduct
 
@@ -93,12 +95,12 @@
 
 ## 🚀 Quick start
 
-**Requirements:** Python 3.11+ (tested on 3.11.9), `capstone==5.0.7`. `cryptography` or `pycryptodome` is optional and only needed for ACE-protected metadata. tkinter ships with the python.org Windows installer.
+**Requirements:** Python 3.11+ (tested on 3.11.9), `capstone==5.0.7`. `cryptography` or `pycryptodome` is optional and only needed for ACE-protected metadata. Missing packages are **auto-installed through pip on first use** (`core/deps.py`); pre-install for offline machines. tkinter ships with the python.org Windows installer.
 
 ```powershell
 git clone https://github.com/hv-toolkit/phantom-dumper.git
 cd phantom-dumper
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt   # optional: pre-fetch; auto-installed when missing
 python app.py
 ```
 
@@ -107,19 +109,19 @@ or double-click `run.bat` (`cd /d "%~dp0"` → `python app.py %*`).
 Run the checks:
 
 ```powershell
-python -m unittest discover -s tests -v   # 13 offline unit tests — works on a fresh clone
+python -m unittest discover -s tests -v   # 23 offline unit tests — works on a fresh clone
 python app.py --selftest                  # 44-check GUI + worker selftest (needs the reference input pair)
 ```
 
 > [!NOTE]
-> **Large binaries are not in git.** `input/`, `input_ff/`, `input_codm/` and `outputs_*/` are gitignored (multi-GB target files and generated dumps). The repo ships the engine, docs, verifiers, the canonical template, the IDA export and the small runtime-capture evidence packages.
+> **Large binaries are not in git.** `input/`, `input_ff/`, `input_codm/` and `outputs_*/` are gitignored (multi-GB target files and generated dumps). The repo ships the engine, docs, verifiers, the locked legacy template fixture, the IDA export and the small runtime-capture evidence packages.
 
 > [!TIP]
 > To reproduce the locked reference set, place the Free Fire MAX 2.135.1 arm64-v8a pair at `input/libil2cpp.so` and `input/global-metadata.dat`, then:
 >
 > ```powershell
-> python tools/gen_static.py        # dump.cs, script.json, stringliteral.json, il2cpp.h, metadata/.so copies, Offsets.hpp
-> python tools/build_offsets.py     # rebuild Offsets.hpp only
+> python tools/gen_static.py        # dump.cs, script.json, stringliteral.json, il2cpp.h, metadata/.so copies, full Offsets.hpp
+> python tools/build_offsets.py     # rebuild the full generic Offsets.hpp only
 > python app.py --selftest          # 44 checks
 > ```
 
@@ -136,7 +138,7 @@ python app.py --selftest                  # 44-check GUI + worker selftest (need
 | 🔨 **Knock Dump** | Keyword scan (default `knock`) over class fields (real layout offsets, enum fields optional) and live methods. |
 | 🔎 **Code Finder** | Substring search over classes, methods (`Type::Method` aware) and fields with a kind filter; export. |
 | 🧮 **InitBase Finder** | Capstone walk of an init function (`0x7800B9C` or `COW.GameFacade::GetLocalPlayerUserID` on MAX v8a): GOT slot → InitBase → deref → StaticClass → field offset. AArch64-oriented. |
-| 📐 **Offset Dumper** | Canonical `Offsets.hpp` builder — rewrites the MAX 2.135.1 v8a template (482 CRLF lines, 401 labels) and prints the build summary + SHA-256. |
+| 📐 **Offset Dumper** | Full generic `Offsets.hpp` builder for the loaded target (BASE constants, InitBase chain when derived, one constant per resolved non-literal field offset per type; MAX included) and prints the build summary + SHA-256. |
 | 🗂️ **Entities** | Filter metadata type defs, pick a row, inspect its full rebuilt class layout in the lower pane; export. |
 | ⚙️ **Settings** | Paths (ELF, metadata, XAPK, IDA export, output), VA base, CR/MR, InitBase RVA, StaticClass, display values, process hints; persists `settings.json`. |
 | 🧠 **VM Finder** | Pointer-generic CR/MR scan, module table dump, method-pointer stats, IDA export status / cross-check / MCP pull. |
@@ -153,7 +155,7 @@ flowchart LR
     subgraph Inputs
         B["XAPK / APK / APKS / ZIP"]
         ELF["libil2cpp.so / libunity.so<br/>ELF64 arm64-v8a · ELF32 armeabi-v7a"]
-        MD["global-metadata.dat<br/>v29–v31 · ACE marker 0x12724394"]
+        MD["global-metadata.dat<br/>v23–v31 · ACE marker 0x12724394"]
         MEM["Live process memory"]
     end
 
@@ -171,7 +173,7 @@ flowchart LR
     F["core.finders<br/>CR/MR discovery · AOB · InitBase · search"] --> I
 
     I --> D["core.dumpers<br/>dump.cs · script.json · stringliteral.json · il2cpp.h"]
-    I --> O["tools/build_offsets.py<br/>401-label Offsets.hpp"]
+    I --> O["tools/build_offsets.py<br/>full generic Offsets.hpp (all field offsets)"]
     I --> G["app.py<br/>10-tab GUI + worker queue"]
     D --> OUT["outputs_*/"]
     O --> OUT
@@ -187,8 +189,10 @@ flowchart LR
 
 | ABI | ELF | Pointer size | Metadata | Verified pipeline |
 |-----|-----|--------------|----------|-------------------|
-| `arm64-v8a` | ELF64 AArch64 (`machine 0xB7`) | 8 bytes | v29–v31 | Static dump, live-process memdump, IDA bridge, runtime capture |
-| `armeabi-v7a` | ELF32 ARM (`machine 0x28`) | 4 bytes | v29–v31 | Static dump (Free Fire 1.135.1 v7a verified) |
+| `arm64-v8a` | ELF64 AArch64 (`machine 0xB7`) | 8 bytes | v23–v31 | Static dump, live-process memdump, IDA bridge, runtime capture |
+| `armeabi-v7a` | ELF32 ARM (`machine 0x28`) | 4 bytes | v23–v31 | Static dump (Free Fire 1.135.1 v7a verified) |
+
+Also verified: Call of Duty: Mobile 1.0.60 (`libunity.so` + metadata v23; 53,219 type defs, 493,116 methods, 485,895 live) — full static set + full generic `Offsets.hpp` in `outputs_codm/`.
 
 **ABI selector** (header dropdown: `Auto` / `v8a 64-bit` / `v7a 32-bit`):
 
@@ -197,7 +201,7 @@ flowchart LR
 - 📝 Auto-detected ABI, bitness, pointer size, CR/MR and bias are logged on every engine load; the selection persists as `abi` in `settings.json`.
 
 > [!IMPORTANT]
-> **ACE metadata** (`core/ace.py`): detects marker `0x12724394`, decodes XOR-0x66 stripes and AES-128-CBC `0x800`-byte chunks on `[0x1000, 0x5000)`, normalizes the header to v29. Needs `cryptography` or `pycryptodome`.
+> **ACE metadata** (`core/ace.py`): detects marker `0x12724394`, decodes XOR-0x66 stripes and AES-128-CBC `0x800`-byte chunks on `[0x1000, 0x5000)`, normalizes the header to v29. Needs `cryptography` or `pycryptodome`, auto-installed through `core/deps.py` on first use.
 
 ---
 
@@ -238,11 +242,11 @@ flowchart LR
 |------|--------|----------|
 | 1 | **Dump .so** | copies the ELF → `<out>/libil2cpp_(0x<VA_BASE>).so` |
 | 2 | **Dump Metadata** | copies the metadata → `<out>/global-metadata_v<ver>_(0x<VA_BASE>).dat` |
-| 3 | **Generate dump.cs** | `dump.cs`, `script.json`, `stringliteral.json`, `il2cpp.h` (+ `Offsets.hpp` on the MAX reference build) |
+| 3 | **Generate dump.cs** | `dump.cs`, `script.json`, `stringliteral.json`, `il2cpp.h`, full generic `Offsets.hpp` (every target) |
 | ⚡ | **Full Auto Pipeline** | steps 1 → 2 → 3 in one locked worker; status cards flip to `Metadata ✓ Dumped` / `Status ✓ Pipeline Complete` |
 
-> [!WARNING]
-> `Offsets.hpp` is built only when the loaded target matches the MAX 2.135.1 v8a reference (CR `0xA2BAD60`, MR `0xA4397F0`, 45,107 type defs, 64-bit); other targets log `Offsets.hpp: skipped (MAX v8a reference template only; …)`. The Status card completes on the four core files; the Metadata card detects any `global-metadata_v*.dat` in the output folder.
+> [!NOTE]
+> `Offsets.hpp` is built for every target — the MAX 2.135.1 v8a reference pair included — as a full generic metadata-driven header: BASE constants, InitBase chain when derived, one constant per resolved non-literal field offset grouped per type (literal/const fields carry no offset). The Status card completes on the four core files; the Metadata card detects any `global-metadata_v*.dat` in the output folder.
 
 ---
 
@@ -260,22 +264,26 @@ Inputs: `libil2cpp.so` ELF64 AArch64 **182,689,016 B** + `global-metadata.dat` v
 | `script.json` | 88,054,769 | `7b27bd02a0fd36ff389297d2ef44aef57b9be6cd50c756afac48863cda7e19a5` | 341,437 `ScriptMethod` entries |
 | `stringliteral.json` | 5,524,991 | `a82c58acf4b4d71c87a3f03f4d6fdd338f91461ec0e6e387232c11249c116184` | 52,347 string literals |
 | `il2cpp.h` | 522 | `812b84854c37b789a6b62edff9af77cbd029fddcfd59a3c98b3196bda851c0d0` | BOM + CRLF canonical header |
-| `Offsets.hpp` | 47,811 | `5e696b0c8491d4b5a0b0c84b9d66a82f24ad135a28436bc0f008ed3e34d6277f` | 482 CRLF lines, 401 labels; 392 rewritten values, 390 changed, 3 identifier fixes |
+| `Offsets.hpp` | 30,428,930 | `35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43` | 40,714 type blocks, 264,978 field constants + 12 BASE constants, 346,428 CRLF lines, 0 skipped, 0 `?` |
 | `global-metadata_v31_(0xA80AC000).dat` | 46,240,156 | `c7aa3a2fb8fe866e9ca04a473cf2fb08ffeb06f9fb0e40d9be03c2fc492c9fb0` | metadata copy |
 | `libil2cpp_(0xA80AC000).so` | 182,689,016 | `aa4e4fee087416c7ced444c169892bb90a8ecfa35db661b36af8f1d20c245c2f` | dumped `.so` copy |
 
-`Offsets.hpp` specifics: lines 1–2 carry the Phantom Dumper header (`// Auto-generated by Phantom Dumper - Free Fire MAX 2.135.1 (v8a / 64-bit)` / `// Source: Phantom Dumper Native IL2CPP Dumper (libil2cpp.so + global-metadata v31)`); uppercase minimal hex (`InitBase` keeps `0x0AAD4360`); three invalid C++ identifiers repaired (`unitptr_t` → `uintptr_t`, `Camera Up` → `Camera_Up`, `Camera Right` → `Camera_Right`); comments and whitespace preserved from line 3 onward.
+`Offsets.hpp` specifics: lines 1–2 carry the Phantom Dumper header (`// Auto-generated by Phantom Dumper - Free Fire MAX 2.135.1 (v8a / 64-bit)` / `// Source: Phantom Dumper Native IL2CPP Dumper (libil2cpp.so + global-metadata v31)`); the `BASE` block carries 12 constants (`CodeRegistration = 0xA2BAD60`, `MetadataRegistration = 0xA4397F0`, `TypesTable = 0xA4AED20`, `TypeCount = 0x19CEB`, `FieldOffsetsTable = 0xA73F4B8`, `InitBase = 0xAAD4360`, `InitBaseGOT = 0xA59CF10`, `StaticClass = 0xB8`, `InitField = 0x58`, `InitFlag = 0xE0`); every resolved non-literal field follows as `static constexpr uintptr_t <Type>_<Field> = 0x...;  // <fieldtype> (instance|static)` across 40,714 type blocks. Literal/const fields carry no runtime offset and are skipped.
 
 ### 🎮 Garena Free Fire 1.135.1 — dual ABI (`outputs_ffn_v8a/`, `outputs_ffn_v7a/`)
 
-Inputs: `arm64-v8a/libil2cpp.so` 181,345,528 B, `armeabi-v7a/libil2cpp.so` 173,792,784 B, decoded `global-metadata.dat` v29 45,771,520 B (44,769 type defs, 345,320 methods, 49 images). Both ABIs ran through the same engine with `va_base = 0`; 337,568 of 345,320 methods are live on both, 328,907 fields, 52,174 string literals. No `Offsets.hpp` (not the MAX reference build).
+Inputs: `arm64-v8a/libil2cpp.so` 181,345,528 B, `armeabi-v7a/libil2cpp.so` 173,792,784 B, decoded `global-metadata.dat` v29 45,771,520 B (44,769 type defs, 345,320 methods, 49 images). Both ABIs ran through the same engine with `va_base = 0`; 337,568 of 345,320 methods are live on both, 328,907 fields, 52,174 string literals.
 
 | Output | `dump.cs` SHA-256 | `script.json` SHA-256 | `stringliteral.json` SHA-256 |
 |--------|-------------------|------------------------|------------------------------|
-| `outputs_ffn_v8a/` | `46413de6f47a4add4cf3c59751a777e10fa411bc30d4bc3d6eca432fc4426bf2` | `2c7e2f4e17ad386782e6724848365bae0c4d1d267e6f54fff39e6bada84297f8` | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
+| `outputs_ffn_v8a/` | `6b2bfcbf67c4d6cd7fbd014e71a36c8974a39e00d3293f5167cb683ff3b0eddb` | `2c7e2f4e17ad386782e6724848365bae0c4d1d267e6f54fff39e6bada84297f8` | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
 | `outputs_ffn_v7a/` | `7713841b0500970b296ac54f71f83f3c9db0c5133b3cebfeef1e019501841cf1` | `a06180bcfb985507e7c049dd1a63cadd79e1dcb8c1f0d3ed51a8125afccde2bf` | `cbeeda8099197ceca1d6e0e7fcfb4eda2c24abd7cf558ab1ac262fd639d2338b` |
 
-Both sets also carry `il2cpp.h` (`812b8485…c0d0`), `global-metadata_v29_(0x0).dat` (`53a6fd99…8379f`), and the copied `.so` (`e7829e3d…9ad5b` v8a / `d9911cf1…47ab` v7a).
+Both sets also carry `il2cpp.h` (`812b8485…c0d0`), `global-metadata_v29_(0x0).dat` (`53a6fd99…8379f`), the copied `.so` (`e7829e3d…9ad5b` v8a / `d9911cf1…47ab` v7a), and full generic `Offsets.hpp` headers (40,418 type blocks, 263,910 field constants + 12 BASE constants, 0 skipped, 0 `?`; 30,307,595 B v8a / 30,232,166 B v7a).
+
+### 🎯 Call of Duty: Mobile 1.0.60 — `arm64-v8a` (`outputs_codm/`)
+
+Inputs: `libunity.so` 274,610,392 B + `global-metadata.dat` v23 63,951,972 B (53,219 type defs, 364,615 fields, 493,116 methods / 485,895 live, 66,721 string literals). Full static set plus full generic `Offsets.hpp`: 44,820 type blocks, 299,804 field constants + 17 BASE constants (metadataUsages descriptor InitBase chain, `InitBase = 0x10495DD0`), 0 skipped, 0 `?`, 35,198,223 B, SHA-256 `f832722e8601eaf5b620914a42c225c25260be97250a9eecaf773df51ee5f543`.
 
 ### 📍 Registration coordinates (auto-discovery anchors)
 
@@ -341,9 +349,9 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 |---------|---------|
 | `python app.py` | Launch the GUI |
 | `python app.py --selftest` | 44-check GUI + worker smoke test (restores `settings.json` byte-for-byte) |
-| `python tools/gen_static.py [outdir]` | Full static pipeline on `input/` → `outputs_v8a/` |
-| `python tools/build_offsets.py` | Rebuild `Offsets.hpp` from the canonical template |
-| `python tools/verify_offsets.py` | Byte-level verifier for `outputs_v8a/Offsets.hpp` (`errors=0`) |
+| `python tools/gen_static.py [so] [md] [outdir] [va_base] [label]` | Full static pipeline for any pair (default `input/` → `outputs_v8a/`), including full generic `Offsets.hpp` |
+| `python tools/build_offsets.py` | Rebuild the full generic MAX `outputs_v8a/Offsets.hpp` (all field offsets) |
+| `python tools/verify_offsets.py [path]` | Structural + locked size/counts/SHA-256 verifier for `outputs_v8a/Offsets.hpp` (`errors=0`); optional path verifies any generated generic header |
 | `python tools/verify_output.py` | Structural checks on `outputs_v8a/dump.cs` |
 | `python tools/verify_json.py` | Schema + cross-file checks for `script.json` / `stringliteral.json` |
 | `python tools/probe.py` | CR/MR discovery probe on `input/` |
@@ -352,7 +360,7 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 | `python -m core.ida_bridge status` / `summary` / `pull` / `crosscheck` | IDA export bridge |
 | `python tools/ida_export.py` (inside IDA) | Export functions/probes/pseudocode to `ida/` |
 | `python tools/ida_http.py` | Minimal Streamable-HTTP MCP client used by the pull path |
-| `python -m unittest discover -s tests -v` | 13 offline unit tests |
+| `python -m unittest discover -s tests -v` | 23 offline unit tests |
 
 ---
 
@@ -360,12 +368,13 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 
 ## ✅ Verification
 
-| Gate | Result (v1.0.0, 2026-12-20) |
+| Gate | Result (2026-12-21) |
 |------|------------------------------|
 | `python app.py --selftest` | **PASS — 44 checks** (tabs, header, cards, ABI switching, synthetic dual-ABI XAPK import, AOB, InitBase derive, settings restored) |
-| `python -m unittest discover -s tests -v` | **13 tests OK** (template lock, 401 labels, offsets build hash, row semantics, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, repo hygiene) |
-| `python tools/verify_offsets.py` | `bytes=47811 lines=482 CRLF=482 rows=401 changed_values=390 type_fixes=1 name_fixes=2 errors=0` |
+| `python -m unittest discover -s tests -v` | **23 tests OK** (template lock, 401 labels, offsets build hash, row semantics, generic `Offsets.hpp` builder, `build_for()` generic path on the reference target, v23 stock/compact parser, field-offset precedence, IDA manifest, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, deps bootstrap, repo hygiene) |
+| `python tools/verify_offsets.py` | `bytes=30428930 lines=346428 CRLF=346428 types=40714 fields=264978 base=12 question=0`, `initbase=0xAAD4360`, `errors=0` |
 | `python tools/verify_json.py` | `script.json` 341,437 entries; address multiset matches `dump.cs` RVAs; `VA = RVA + 0xA80AC000`; RVA→offset mapping clean |
+| `python tools/verify_json.py outputs_codm input_codm/arm64-v8a/libunity.so` | CODM v23 schema + cross-file clean (485,895 addresses match, 66,721 literals, 0 bad entries) |
 | `python -m core.ida_bridge crosscheck` | `matches 6 \| mismatches 0 \| ida_zero 0 \| ida_uninit 2` |
 | CI (`.github/workflows/ci.yml`) | Windows + Ubuntu × Python 3.11 + 3.12: byte-compile + unit tests |
 | CodeQL (`.github/workflows/codeql.yml`) | Python, `security-extended`, on push / PR / weekly |
@@ -385,12 +394,13 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 phantom-dumper/
 ├── app.py                    10-tab tkinter GUI, engine worker queue, --selftest
 ├── run.bat                   repo-relative launcher
-├── requirements.txt          capstone==5.0.7 (optional ACE backends in comments)
+├── requirements.txt          capstone==5.0.7 (auto-installed; optional ACE backends in comments)
 ├── settings.example.json     portable, relative-path settings template
 ├── core/
 │   ├── elf.py                bias-aware ELF32/ELF64 reader (segments, relocations, PT_LOAD overlap)
-│   ├── metadata.py           global-metadata.dat v29–v31 parser
+│   ├── metadata.py           global-metadata.dat v23–v31 parser
 │   ├── ace.py                ACE marker 0x12724394 decoder (XOR-0x66 + AES-128-CBC)
+│   ├── deps.py               runtime dependency bootstrap (pip auto-install on first use)
 │   ├── layout.py             pointer-generic field-offset / instance-size reconstruction
 │   ├── il2cpp.py             runtime view: CR/MR, modules, method pointers, types, fields
 │   ├── dumpers.py            dump.cs, script.json, stringliteral.json, il2cpp.h, copies
@@ -399,18 +409,18 @@ phantom-dumper/
 │   ├── ida_bridge.py         IDA export loader, cross-check, MCP pull
 │   └── xapk.py               XAPK / APK / APKS / ZIP importer (dual-ABI)
 ├── tools/
-│   ├── build_offsets.py      Offsets.hpp rewriter (392 NEW_OFFSETS entries)
+│   ├── build_offsets.py      full generic Offsets.hpp builder for every target (legacy template rewrite)
 │   ├── labels.py             canonical template label parser
 │   ├── gen_static.py         full static pipeline CLI
 │   ├── probe.py              CR/MR discovery probe
-│   ├── verify_offsets.py     Offsets.hpp byte-level verifier
+│   ├── verify_offsets.py     Offsets.hpp structural + locked size/counts/SHA-256 verifier
 │   ├── verify_output.py      dump.cs structural verifier
 │   ├── verify_json.py        script.json / stringliteral.json verifier
 │   ├── ida_export.py         IDAPython export script
 │   ├── ida_http.py           Streamable-HTTP MCP client
-│   ├── templates/Offsets.hpp locked 47,736 B canonical template (401 labels, CRLF)
+│   ├── templates/Offsets.hpp locked 47,736 B canonical template (401 labels, CRLF; legacy unit-test fixture)
 │   └── ref/                  vendored Perfare/Il2CppDumper C# references (MIT) + LICENSE
-├── tests/test_repo.py        13 offline unit tests (no large inputs)
+├── tests/test_repo.py        23 offline unit tests (no large inputs)
 ├── ida/                      ida_export.json + ida_export.txt (tracked); functions.tsv (ignored)
 ├── runtime_codm_1.0.60/      CODM live capture package
 ├── runtime_ffmax_2.136.1/    FFMAX 2.136.1 live capture package
@@ -489,7 +499,7 @@ Ignored locally: `/input/`, `/input_ff/`, `/input_codm/`, `/outputs_*/`, `/ida/f
 
 ## 🙏 Acknowledgements
 
-- 🧱 **Steph Wolf Dumper / Il2CppDumpOut** — the canonical `Offsets.hpp` layout that `tools/templates/Offsets.hpp` (47,736 B, 401 labels) is derived from; the template header is rewritten to the Phantom Dumper credit on every build.
+- 🧱 **Steph Wolf Dumper / Il2CppDumpOut** — the canonical `Offsets.hpp` layout that `tools/templates/Offsets.hpp` (47,736 B, 401 labels) is derived from; the template stays as a locked legacy unit-test fixture whose legacy rewrite uses the Phantom Dumper credit.
 - 🐉 **[Perfare/Il2CppDumper](https://github.com/Perfare/Il2CppDumper)** — format references vendored read-only in `tools/ref/` (upstream tree commit `4741d46ba9cd6159c5d853eb9d6fc48b4bfa2b1a`).
 - 🔧 **[Capstone](https://www.capstone-engine.org/)** — disassembly engine for InitBase and VM Finder.
 

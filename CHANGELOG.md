@@ -7,11 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime dependency auto-install (`core/deps.py`)**: `app.py` and
+  `tools/gen_static.py` call `deps.bootstrap()` on startup, and
+  `core/finders.py` / `core/ace.py` call `deps.ensure()` on first use; missing
+  `capstone==5.0.7`, `cryptography>=42` or `pycryptodome>=3.20` are
+  pip-installed automatically (hidden console on Windows, `ensurepip` fallback,
+  optional `log` callback). If pip is unavailable the dump still ships and
+  InitBase reports `not derived`; `ensure`/`bootstrap` raise/report the pip
+  error instead of crashing. Verified in an empty venv: both packages installed
+  and imported on first `bootstrap()`; unit tests cover the auto-install and
+  pip-failure paths.
+- **Standalone pipeline — no reference-data gate.** The engine runs end-to-end
+  for any ELF32/ELF64 IL2CPP pair:
+  - `core/metadata.py`: `global-metadata.dat` v23 parser — stock (Perfare,
+    `0x68` typedef / `0x38` method) and compact mobile (`0x50` / `0x2A`, 10 B
+    field/parameter records, dual image type ranges) profiles auto-scored per
+    file — alongside v29–v31.
+  - `core/layout.py`: v23 zone decoding — type slots split into block1 / pos /
+    mixed zones (mixed rows row-shuffled with XOR `0x9E9E9E9E`), and `sizes` /
+    `fieldOffsets` rows decode the same rule per 32-bit word (rows spanning
+    zone boundaries mix encodings); generic-inst valuetype shapes come from
+    the definition bitfield; valuetype managed size is `instance_size - header`.
+  - `core/il2cpp.py`: `field_offsets_ex()` precedence — v29–v31 layout-first
+    with raw fallback; v23 raw `fieldOffsets` first (validated against field
+    shapes and decoded `sizes`), then enum convention, then layout. All v23
+    rows decode; 0 types fall back to stride.
+  - `core/finders.py`: pointer-generic `find_registrations()` plus v23 CR/MR
+    discoverers, `resolve_method()`, `derive_initbase()` (AArch64 + ARM32
+    instruction walk) and `derive_descriptor_chain()` (metadataUsages
+    descriptor fallback for protected v23+ builds).
+  - `core/dumpers.py`, `tools/gen_static.py`, `tools/probe.py`: any pair via
+    `gen_static.py <so> <global-metadata.dat> <outdir> [va_base] [label]` and
+    `probe.py [so] [global-metadata.dat]`; copies use the target's own names.
+  - `tools/build_offsets.py`: `build_for()` always builds the full generic
+    metadata-driven `Offsets.hpp` for every target, the MAX 2.135.1 v8a
+    reference pair included (BASE constants, InitBase chain from the
+    instruction walk or the v23 descriptor chain, per-type field constants,
+    0 unresolved-layout types skipped). The canonical 401-label template
+    rewrite (`rewrite()`/`build()`) stays as a legacy unit-test fixture.
+    MAX full result: 40,714 type blocks, 264,978 field constants + 12 BASE
+    constants, 346,428 CRLF lines, 30,428,930 B, SHA-256
+    `35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43`.
+    `gen_static.py` and the GUI Offset Dumper always emit `Offsets.hpp`.
+  - `core/ida_bridge.py` + `tools/ida_export.py`: `manifest [so] [md] [out]`
+    writes `ida/ida_targets.json`; `ida_export.py` reads it and falls back to
+    the MAX defaults when absent. Cross-check is strict only on the MAX
+    reference target.
+- **New verified targets**: Free Fire 1.135.1 v8a/v7a generic `Offsets.hpp`
+  (both with derived InitBase chains); Call of Duty: Mobile 1.0.60
+  (`libunity.so` + metadata v23) full static set in `outputs_codm/` (53,219
+  types, 493,116 methods, 485,895 live, 66,721 literals, 44,820 type blocks /
+  299,804 field constants in `Offsets.hpp`, 0 skipped, 0 `?` names).
+- **MAX full generic `Offsets.hpp`**: the Free Fire MAX 2.135.1 v8a reference
+  pair now gets the full generic metadata-driven header (40,714 type blocks,
+  264,978 field constants + 12 BASE constants, 346,428 CRLF lines, 0 skipped,
+  0 `?`, 30,428,930 B, SHA-256 `35c12d0b…12eb43`); the FFN 1.135.1 v8a/v7a and
+  CODM 1.0.60 generic headers are unchanged.
+- **Tests**: 23 offline unit tests — synthetic v23 stock/compact metadata,
+  field-offset precedence per version, generic `Offsets.hpp` builder
+  (including `build_for()` taking the generic path on the MAX reference
+  target), IDA target manifest, dependency auto-install and pip-failure paths.
+
 ### Changed
 
 - `README.md` redesigned with emoji section headers, status and activity badge
   rows, GitHub alert callouts, collapsible layout/settings sections, a task-list
   status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
+- GUI header subtitle now reads `metadata v23–v31`.
+- Docs, tool README and PR/issue templates reflect the standalone pipeline
+  (23 offline tests, v23–v31 metadata, generic `Offsets.hpp`).
 
 ## [1.0.0] - 2026-12-20
 

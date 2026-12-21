@@ -15,9 +15,8 @@ import struct
 
 from .layout import Layout, align_up, NONE_INDEX
 
-# This build (libil2cpp.so 182,689,016 B, global-metadata.dat v31 46,240,156 B).
-CR_DEFAULT = 0xA2BAD60   # Il2CppCodeRegistration
-MR_DEFAULT = 0xA4397F0   # Il2CppMetadataRegistration
+# Registration addresses are never hardcoded: when cr/mr are not passed in,
+# finders.find_registrations() discovers both from the ELF + metadata.
 
 _PRIM_NAMES = {
     0x01: "Void", 0x02: "Boolean", 0x03: "Char", 0x04: "SByte", 0x05: "Byte",
@@ -91,12 +90,21 @@ class Il2Cpp:
         self._type_image = None
         self._img_mod = None
         self._modules = []
+        self._v23_mp = None
         self._load_modules()
         self._build_type_image_map()
 
     # ------------------------------------------------------------------ modules
     def _load_modules(self):
         e, cr, ps = self.e, self.cr, self.ps
+        # v23 (Unity 2018.4–2019.1): no codeGenModules table — method pointers
+        # live in one global array at CR[0]=count, CR[1]=pointer, indexed by
+        # Il2CppMethodDefinition.methodIndex (0xFFFFFFFF = no pointer).
+        if self.md.version <= 24:
+            cnt = e.u32(cr)
+            tbl = e.ptr(cr + ps)
+            if 0 < cnt < 0x1000000 and tbl and e.contains_vaddr(tbl):
+                self._v23_mp = (cnt, tbl)
         count = e.u32(cr + 15 * ps)
         arr = e.ptr(cr + 16 * ps)
         mods = []
@@ -113,10 +121,14 @@ class Il2Cpp:
         self._modules = mods
         # map image -> module (exact name+count, then unique count, then name)
         imgs = self.md.images
+        ntd = len(self.md.type_defs)
         img_counts = []
         for im in imgs:
-            ts, tc = im["typeStart"], im["typeCount"]
-            img_counts.append(sum(self.md.type_defs[t]["method_count"] for t in range(ts, ts + tc)))
+            tot = 0
+            for ts, tc in self.md.image_type_ranges(im):
+                tot += sum(self.md.type_defs[t]["method_count"]
+                           for t in range(max(0, ts), min(ntd, ts + tc)))
+            img_counts.append(tot)
         self._img_counts = img_counts
         used = set()
         img_mod = [-1] * len(imgs)
@@ -151,9 +163,9 @@ class Il2Cpp:
         n = len(self.md.type_defs)
         arr = [-1] * n
         for ii, im in enumerate(self.md.images):
-            ts, tc = im["typeStart"], im["typeCount"]
-            for t in range(max(0, ts), min(n, ts + tc)):
-                arr[t] = ii
+            for ts, tc in self.md.image_type_ranges(im):
+                for t in range(max(0, ts), min(n, ts + tc)):
+                    arr[t] = ii
         self._type_image = arr
 
     def image_of_type(self, ti: int) -> int:
@@ -171,6 +183,39 @@ class Il2Cpp:
     def module_of_image(self, ii: int):
         mi = self._img_mod[ii] if 0 <= ii < len(self._img_mod) else -1
         return self._modules[mi] if mi >= 0 else None
+
+    # ------------------------------------------------------------------ v23 maps
+    def _v23_method_by_index(self):
+        """{methodIndex: (ti, method)} for v23 global methodPointers lookups."""
+        got = getattr(self, "_v23_mbi", None)
+        if got is None:
+            got = {}
+            md = self.md
+            for ti, td in enumerate(md.type_defs):
+                st, mc = td["methodStart"], td["method_count"]
+                for j in range(mc):
+                    m = md.methods[st + j]
+                    mi = m.get("methodIndex", NONE_INDEX)
+                    if mi != NONE_INDEX:
+                        got[mi] = (ti, m)
+            self._v23_mbi = got
+        return got
+
+    def _v23_ptr_index(self):
+        """{method_pointer: methodIndex} reverse map over the v23 pointer array."""
+        got = getattr(self, "_v23_pm", None)
+        if got is None:
+            got = {}
+            mp = self._v23_mp
+            if mp:
+                cnt, tbl = mp
+                ps = self.ps
+                for i in range(cnt):
+                    p = self.e.ptr(tbl + i * ps)
+                    if p:
+                        got.setdefault(p, i)
+            self._v23_pm = got
+        return got
 
     # ------------------------------------------------------------------ names
     def short_name(self, ti: int) -> str:
@@ -241,6 +286,14 @@ class Il2Cpp:
     # ------------------------------------------------------------------ methods
     def method_pointer(self, ti: int, m: dict) -> int:
         """Runtime pointer (vaddr in image space) for a method, 0 if none."""
+        if self.md.version <= 24:
+            mp = self._v23_mp
+            if not mp:
+                return 0
+            idx = m.get("methodIndex", NONE_INDEX)
+            if idx == NONE_INDEX or idx >= mp[0]:
+                return 0
+            return self.e.ptr(mp[1] + idx * self.ps)
         ii = self.image_of_type(ti)
         if ii < 0:
             return 0
@@ -279,10 +332,17 @@ class Il2Cpp:
         """Field offsets in metadata convention (value-type instance fields carry
         the +16 header). Never None: unresolved fields fall back to raw table
         entries or a best-effort stride."""
+        return self.field_offsets_ex(ti)[0]
+
+    def field_offsets_ex(self, ti: int):
+        """(offsets, source) where source is 'enum', 'fieldOffsets', 'layout'
+        or 'stride'. v29+ keeps layout-first (the raw table carries decoys and
+        explicit-layout unions); v23 trusts a non-zero raw row first because
+        the compact layout walk is unreliable when parent types are opaque."""
         td = self.md.type_defs[ti]
         fc = td["field_count"]
         if fc == 0:
-            return []
+            return [], "layout"
         vt = self.is_valuetype(ti)
         if vt and self.is_enum(ti):
             out = [0] * fc
@@ -296,14 +356,16 @@ class Il2Cpp:
                     out[j] = self.L.header  # raw row: value__ sits at header + 0
                 else:
                     out[j] = 0
-            return out
+            return out, "enum"
         ctx = self.default_ctx(ti) if self.is_generic_def(ti) else None
+        raw = self.L.raw_field_offsets(ti)
+        if self.md.version <= 24 and raw is not None and any(raw):
+            return list(raw), "fieldOffsets"
         got = self.L.field_offsets(ti, ctx)
         if got is not None:
-            return got
-        raw = self.L.raw_field_offsets(ti)
+            return got, "layout"
         if raw is not None:
-            return list(raw)
+            return list(raw), "fieldOffsets"
         # best-effort sequential layout using computable shapes
         out = []
         off = 0 if vt else (self.L._class_base(ti, ctx) or self.L.header)
@@ -325,7 +387,7 @@ class Il2Cpp:
                 off = align_up(off, al)
                 out.append(off + (self.L.header if vt else 0))
                 off += sz
-        return out
+        return out, "stride"
 
     def is_valuetype(self, ti: int) -> bool:
         return self.L.is_valuetype(ti)

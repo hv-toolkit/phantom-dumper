@@ -36,7 +36,7 @@ TOOLS = os.path.join(ROOT, "tools")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
-from core import finders, ida_bridge, memdump, xapk  # noqa: E402
+from core import deps, finders, ida_bridge, memdump, xapk  # noqa: E402
 from core.dumpers import (DEFAULT_VA_BASE, write_all_static,  # noqa: E402
                           write_dump_cs, write_il2cpp_h, write_metadata_copy,
                           write_script_json, write_stringliteral_json)
@@ -446,7 +446,7 @@ class App(tk.Tk):
         self.v_ib_status = tk.StringVar(value="Function RVA (hex/dec) or Type::Method name.")
         # Offsets
         self.v_off_out = tk.StringVar(value=os.path.join(s["out_dir"], "Offsets.hpp"))
-        self.v_off_status = tk.StringVar(value="Rewrite the canonical Offsets.hpp with MAX v8a reference offsets (482 CRLF lines, 401 labels).")
+        self.v_off_status = tk.StringVar(value="Build Offsets.hpp for the loaded target: full generic metadata-driven header with one constant per resolved field offset (every target, MAX included).")
         # Entities
         self.v_ent_filter = tk.StringVar(value="COW.")
         self.v_ent_limit = tk.StringVar(value="400")
@@ -493,7 +493,7 @@ class App(tk.Tk):
                  font=(FONT_SB, 17)).pack(side="left")
         tk.Label(line1, text="Dumper", bg=HEADER_BG, fg=ACCENT,
                  font=(FONT_SB, 17)).pack(side="left", padx=(5, 0))
-        tk.Label(brand, text="Universal IL2CPP  ·  ELF64 arm64-v8a + ELF32 armeabi-v7a  ·  metadata v29–v31",
+        tk.Label(brand, text="Universal IL2CPP  ·  ELF64 arm64-v8a + ELF32 armeabi-v7a  ·  metadata v23–v31",
                  bg=HEADER_BG, fg="#7C74B8", font=(FONT_SB, 7)).pack(anchor="w", pady=(1, 0))
 
         self.mode_box = ttk.Combobox(inner, textvariable=self.v_mode,
@@ -831,7 +831,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------ tab: Offset Dumper
     def _tab_offsets(self, tab):
         self._tab_header(tab, "Offset Dumper",
-                         "Canonical Offsets.hpp builder — MAX 2.135.1 v8a reference template (482 CRLF lines, 401 labels).")
+                         "Offsets.hpp builder - full generic metadata-driven header for every target: BASE constants, InitBase chain when derived, and one constant per resolved field offset.")
         p = self._panel(tab)
         self._lbl(p, "Output").pack(side="left")
         self.e_off = self._entry(p, self.v_off_out, 62)
@@ -967,7 +967,7 @@ class App(tk.Tk):
     def _tab_auto(self, tab):
         self._tab_header(tab, "Auto Dump",
                          "Universal IL2CPP (ELF64 arm64-v8a / ELF32 armeabi-v7a) — dump libil2cpp.so, "
-                         "dump global-metadata.dat, then generate dump.cs, script.json, stringliteral.json, il2cpp.h (+ Offsets.hpp for the MAX reference build).")
+                         "dump global-metadata.dat, then generate dump.cs, script.json, stringliteral.json, il2cpp.h, Offsets.hpp (full generic field-offset header for every target).")
         p = self._panel(tab, pady=(10, 8))
         xrow = tk.Frame(p, bg=PANEL)
         xrow.pack(fill="x")
@@ -1291,10 +1291,12 @@ class App(tk.Tk):
         self.v_status.set("InitBase %s" % (("0x%08X" % ib) if ib is not None else "-"))
 
     def _ui_offsets(self, p):
+        mode = "generic metadata-driven header (all field offsets)"
         txt = (p.get("out") or "").strip() + "\n\n[ok] " + p["path"] + "\n  sha256 " + p["sha"] + "\n"
         self.offsets_txt = txt
         self._set_text(self.txt_offsets, txt)
-        st = "Offsets.hpp built in %.2fs — %s — sha256 %s" % (p["dt"], p["path"], p["sha"])
+        st = "Offsets.hpp built in %.2fs - %s (%s) - sha256 %s" % (
+            p["dt"], p["path"], mode, p["sha"])
         self.v_off_status.set(st)
         self.log("[+] %s" % st)
         self.v_status.set("Offsets.hpp rebuilt")
@@ -1661,12 +1663,14 @@ class App(tk.Tk):
     def on_offsets_build(self):
         out_path = self.v_off_out.get().strip() or os.path.join(
             self.v_out.get().strip() or DEFAULT_OUT, "Offsets.hpp")
+        paths, vb = self._engine_args()
 
         def job():
             t0 = time.time()
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                path, sha = build_offsets.build(out_path=out_path, verbose=True)
+                ic, _e, _md = self._engine(paths, vb)
+                path, sha = build_offsets.build_for(ic, out_path, verbose=True)
             out = buf.getvalue().strip()
             for ln in out.splitlines():
                 self.post_log("    " + ln)
@@ -1877,6 +1881,8 @@ class App(tk.Tk):
             lines.append("    run tools/ida_export.py inside IDA Pro (File -> Script file...) after auto-analysis")
             lines.append("    targets: %s" % ", ".join(
                 "%s @ 0x%X" % (k, v) for k, v in ida_bridge.KNOWN_TARGETS.items()))
+            lines.append("    (reference MAX v8a targets; python -m core.ida_bridge manifest [so] [md] "
+                         "writes ida/ida_targets.json for another image)")
         else:
             s = ida_bridge.summarize(data)
             lines.append("    input: %s   imagebase %s   functions %d   segments %d   probes %d   exports %d" % (
@@ -2009,27 +2015,17 @@ class App(tk.Tk):
         lit_res = write_stringliteral_json(ic, lit_path)
         log("generating il2cpp.h...")
         write_il2cpp_h(h_path)
-        # Offsets.hpp builder is a MAX 2.135.1 v8a reference template — only run
-        # it when the loaded target is byte-for-byte that MAX pair (CR/MR and
-        # 45,107 type defs, 64-bit). Other targets skip cleanly.
-        is_max_ref = (cr == 0xA2BAD60 and mr == 0xA4397F0
-                      and len(md.type_defs) == 45107
-                      and getattr(e, "ptr_size", 0) == 8)
-        off_sha = None
-        if is_max_ref:
-            log("generating Offsets.hpp...")
-            _off_path, off_sha = build_offsets.build(out_path=off_path, verbose=False)
-        else:
-            log("Offsets.hpp: skipped (MAX v8a reference template only; target is ELF%d %s CR 0x%X MR 0x%X)"
-                % (32 if getattr(e, "ptr_size", 0) == 4 else 64,
-                   getattr(e, "abi_name", "?"), cr or 0, mr or 0))
+        # Offsets.hpp: full generic header for every target (MAX v8a included),
+        # built from the metadata layout + binary registrations.
+        log("generating Offsets.hpp...")
+        _off_path, off_sha = build_offsets.build_for(ic, off_path, verbose=False)
+        log("Offsets.hpp mode: generic (all resolved field offsets)")
 
         log("dump.cs -> %s" % dump_path)
         log("script.json -> %s" % script_path)
         log("stringliteral.json -> %s" % lit_path)
         log("il2cpp.h -> %s" % h_path)
-        if is_max_ref:
-            log("Offsets.hpp -> %s" % off_path)
+        log("Offsets.hpp -> %s" % off_path)
 
         sizes = {}
         for name in ("dump.cs", "script.json", "stringliteral.json", "il2cpp.h", "Offsets.hpp"):
@@ -2041,8 +2037,9 @@ class App(tk.Tk):
         log("✓ script.json: %s (%d entries)" % (script_path, script_res["scripts"]))
         log("✓ stringliteral.json: %s (%d literals)" % (lit_path, lit_res["literals"]))
         log("✓ il2cpp.h: %s (%d bytes)" % (h_path, sizes["il2cpp.h"]))
-        if is_max_ref:
-            log("✓ Offsets.hpp: %s (%d bytes)" % (off_path, sizes["Offsets.hpp"]))
+        log("✓ Offsets.hpp: %s (%d bytes, %s)" % (
+            off_path, sizes["Offsets.hpp"],
+            "generic all-field-offsets"))
         return {"dump": dump_res, "script": script_res, "literals": lit_res,
                 "sizes": sizes, "offsets": off_sha, "cr": cr, "mr": mr,
                 "dt": time.time() - t0}
@@ -2280,18 +2277,19 @@ def _selftest() -> int:
     app.v_off_out.set(tmp_off)
     app.on_offsets_build()
     ok = wait(lambda: bool(app.offsets_txt))
-    known = "5e696b0c8491d4b5a0b0c84b9d66a82f24ad135a28436bc0f008ed3e34d6277f"
+    known = "35c12d0b1ab2f27dbb76c59be5c7f8caa85ca7178e26e0c9d55ecc7ac012eb43"
     got = ""
     head = ""
     if os.path.isfile(tmp_off):
         with open(tmp_off, "rb") as fh:
             raw_off = fh.read()
         got = hashlib.sha256(raw_off).hexdigest()
-        head = raw_off[:160].decode("utf-8", "replace")
-    check(ok and got == known and os.path.getsize(tmp_off) == 47811,
-          "Offset Dumper: 47,811 B sha256 %s" % (got[:16] or "?"))
-    check("// Auto-generated by Phantom Dumper" in head and "Script Kittens" not in head,
-          "Offsets.hpp header: Phantom Dumper")
+        head = raw_off[:1600].decode("utf-8", "replace")
+    check(ok and got == known and os.path.getsize(tmp_off) == 30428930,
+          "Offset Dumper: 30,428,930 B sha256 %s (full field offsets)" % (got[:16] or "?"))
+    check("// Auto-generated by Phantom Dumper - Free Fire MAX 2.135.1 (v8a / 64-bit)" in head
+          and "InitBase = 0xAAD4360;" in head and "Script Kittens" not in head,
+          "Offsets.hpp header: Phantom Dumper generic full-offsets")
 
     # Auto step 1 + 2 into the temp dir (never touch outputs_v8a)
     app.v_out.set(tmp)
@@ -2432,6 +2430,7 @@ def _selftest() -> int:
 
 
 def main(argv=None):
+    deps.bootstrap(log=lambda s: print(s, flush=True))
     args = list(sys.argv[1:] if argv is None else argv)
     if "--selftest" in args:
         try:

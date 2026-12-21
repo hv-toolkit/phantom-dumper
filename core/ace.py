@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import struct
 
+from .deps import ensure
+
 ACE_MARKER = 0x12724394
 SANITY = 0xFAB11BAF
 NORMALIZED_VERSION = 29
@@ -28,18 +30,23 @@ def _xor66(data: bytearray, offset: int, count: int) -> None:
 
 
 def _aes_cbc_decrypt(key: bytes, iv: bytes, block: bytes) -> bytes:
+    errors = []
     try:
+        ensure("cryptography", "cryptography>=42")
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
         dec = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
         return dec.update(block) + dec.finalize()
-    except ImportError:
-        pass
+    except Exception as exc:
+        errors.append("cryptography: %s" % exc)
     try:
+        ensure("Crypto", "pycryptodome>=3.20")
         from Crypto.Cipher import AES
         return AES.new(key, AES.MODE_CBC, iv).decrypt(block)
-    except ImportError:
-        raise RuntimeError(
-            "ACE metadata needs the 'cryptography' or 'pycryptodome' package to decrypt AES-CBC")
+    except Exception as exc:
+        errors.append("pycryptodome: %s" % exc)
+    raise RuntimeError(
+        "ACE metadata needs the 'cryptography' or 'pycryptodome' package "
+        "(auto-install failed: %s)" % "; ".join(errors))
 
 
 def decode_ace_metadata(source: bytes) -> bytes:

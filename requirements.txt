@@ -1,10 +1,14 @@
 # Phantom Dumper runtime requirements — Python 3.11+
 # Install:  python -m pip install -r requirements.txt
 #
+# Auto-install: core/deps.py runs pip on first use when a package is missing
+# (app.py, tools/gen_static.py, InitBase walk and ACE decode self-heal).
+# Pre-installing with this file is still recommended for offline machines.
+#
 # capstone drives the InitBase Finder walk and VM Finder disassembly.
 capstone==5.0.7
 #
 # Optional: decrypt ACE-protected global-metadata.dat (marker 0x12724394).
-# Either backend works; install one if you dump such targets:
+# Either backend works; core/deps.py auto-installs one if missing:
 #   cryptography>=42
 #   pycryptodome>=3.20
