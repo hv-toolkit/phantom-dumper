@@ -5,7 +5,7 @@ All notable changes to Phantom Dumper are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-22
 
 ### Added
 
@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Runtime dependency auto-install (`core/deps.py`)**: `app.py` and
   `tools/gen_static.py` call `deps.bootstrap()` on startup, and
   `core/finders.py` / `core/ace.py` call `deps.ensure()` on first use; missing
-  `capstone==5.0.7`, `cryptography>=42` or `pycryptodome>=3.20` are
+  `capstone==5.0.9`, `cryptography>=42` or `pycryptodome>=3.20` are
   pip-installed automatically (hidden console on Windows, `ensurepip` fallback,
   optional `log` callback). If pip is unavailable the dump still ships and
   InitBase reports `not derived`; `ensure`/`bootstrap` raise/report the pip
@@ -205,6 +205,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `capstone` pin bumped `5.0.7` → `5.0.9` in `requirements.txt`,
+  `core/deps.py` (`CAPSTONE_SPEC`) and the docs/templates; unit tests, the
+  emulator selftest and the offline derivation all pass on it.
 - `README.md` redesigned with emoji section headers, status and activity badge
   rows, GitHub alert callouts, collapsible layout/settings sections, a task-list
   status block, an Auto Dump pipeline diagram, and a star/bug/docs footer.
@@ -242,6 +245,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   root into `sys.path` after importing `core.*`, so `python tools/build_offsets.py`
   failed with `ModuleNotFoundError: No module named 'core'`; the path insert
   now runs first.
+- **Windows-layout emulator fixtures on POSIX hosts** (`core/emulator.py`,
+  `tests/test_repo.py`): `emulator_programs()` now scans the install roots the
+  environment actually supplies (`ProgramFiles`, `ProgramFiles(x86)`,
+  `LOCALAPPDATA`) on every OS and keeps the `C:\`/`D:\`/`E:\` drive sweep
+  Windows-only, so the Ubuntu CI jobs resolve the same candidate lists without
+  platform skips; the launcher cwd assertion uses `os.path.dirname(...)` so a
+  POSIX `C:\e` path is not treated as an absolute directory.
+
+### Verified
+
+- 2026-12-22 (Python 3.11.9, capstone 5.0.9): `python -m unittest discover -s
+  tests -v` 50/50 OK, `python -m compileall -q app.py core tools tests`,
+  `python -m core.emulator selftest` 33/33, `python tools/derive_runtime.py
+  --target all --offline --out <tmp>` → FFN 425/55/0, CODM 694/191/0, FFMAX
+  expected 2.135.1-vs-2.136.1 build diff (88 mismatches); CI green on Windows
+  and Ubuntu (Python 3.11 + 3.12).
 
 ## [1.0.0] - 2026-12-20
 
@@ -320,5 +339,6 @@ First public release of the cleaned, documented, CI-backed repository.
 - Reference output hashes unchanged for `outputs_v8a/`, `outputs_ffn_v8a/`,
   `outputs_ffn_v7a/` (16 files; see `docs/verification.md`).
 
-[Unreleased]: https://github.com/hv-toolkit/phantom-dumper/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/hv-toolkit/phantom-dumper/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/hv-toolkit/phantom-dumper/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/hv-toolkit/phantom-dumper/releases/tag/v1.0.0

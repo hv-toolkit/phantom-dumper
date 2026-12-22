@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Version or commit
-      placeholder: "v1.0.0 or the git commit hash"
+      placeholder: "v1.1.0 or the git commit hash"
     validations:
       required: true
   - type: dropdown
@@ -31,6 +31,8 @@ body:
         - Settings
         - VM Finder / CR-MR discovery
         - XAPK / APK import
+        - Emulator tab / ADB attach / auto-start / runtime dump
+        - Runtime offset derivation (tools/derive_runtime.py)
         - Live attach (core.memdump)
         - IDA bridge (core.ida_bridge / tools/ida_export.py)
         - Verifiers / tests / CI
@@ -65,7 +67,7 @@ body:
     attributes:
       label: Environment
       description: OS, Python version, capstone version, tkinter availability.
-      placeholder: "Windows 11, Python 3.11.9, capstone 5.0.7"
+      placeholder: "Windows 11, Python 3.11.9, capstone 5.0.9"
     validations:
       required: true
   - type: input

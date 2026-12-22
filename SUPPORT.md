@@ -10,6 +10,7 @@ Need help running or extending Phantom Dumper? Start here.
 | GUI tour, CLI reference, settings, troubleshooting | [docs/usage.md](docs/usage.md) |
 | Engine internals and extension points | [docs/architecture.md](docs/architecture.md) |
 | Test gates, locked hashes, CI, reproducing the baseline | [docs/verification.md](docs/verification.md) |
+| Runtime offset derivation CLI (offline / live / reuse-dump) | [tools/README.md](tools/README.md#tools) |
 | Runtime capture method, per-package offsets, caveats | [docs/runtime-capture.md](docs/runtime-capture.md) |
 | Common questions (missing `input/`, ACE, Python, Offsets.hpp, …) | [docs/faq.md](docs/faq.md) |
 | Tool-by-tool CLI details | [tools/README.md](tools/README.md) |
@@ -36,8 +37,9 @@ authorized to analyze.
 ## Quick self-check before filing
 
 ```powershell
-python -m unittest discover -s tests -v     # 24 offline tests — must pass on any clone
-python app.py --selftest                    # 44 checks — needs the MAX reference pair in input/
+python -m unittest discover -s tests -v     # 50 offline tests — must pass on any clone
+python -m core.emulator selftest            # 33 checks — in-memory emulator/ADB fakes, no device
+python app.py --selftest                    # 51 checks — needs the MAX reference pair in input/
 python tools/verify_offsets.py              # errors=0 against the locked Offsets.hpp hash
 ```
 

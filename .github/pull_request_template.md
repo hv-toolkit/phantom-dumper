@@ -22,8 +22,10 @@
 | Check | Result |
 |-------|--------|
 | `python -m compileall -q app.py core tools tests` | |
-| `python -m unittest discover -s tests -v` (24 tests) | |
-| `python app.py --selftest` (44 checks, needs MAX `input/` pair) | |
+| `python -m unittest discover -s tests -v` (50 tests) | |
+| `python app.py --selftest` (51 checks, needs MAX `input/` pair) | |
+| `python -m core.emulator selftest` (33 checks, no device needed) | |
+| `python tools/derive_runtime.py --target all --offline --out <temp>` | |
 | `python tools/verify_offsets.py` (`errors=0`) | |
 | `python tools/verify_output.py` / `verify_json.py` | |
 

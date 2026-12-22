@@ -31,7 +31,7 @@ blocks, 264,978 field constants + 12 BASE constants, 30,422,272 B, SHA-256
 
 ### Which Python and libraries are required?
 
-Python 3.11+ (tested on 3.11.9). `capstone==5.0.7` is required for the InitBase
+Python 3.11+ (tested on 3.11.9). `capstone==5.0.9` is required for the InitBase
 Finder walk and VM Finder disassembly. For ACE-protected `global-metadata.dat`
 (marker `0x12724394`), `cryptography` or `pycryptodome` is used. Missing packages
 are auto-installed through pip on first use (`core/deps.py`); if pip cannot run
@@ -102,8 +102,8 @@ v8a/v7a and CODM 1.0.60 (see [`docs/verification.md`](verification.md)).
 
 Yes, if `input/libil2cpp.so` / `input/global-metadata.dat` are not present. The
 selftest drives the real workers against the MAX reference pair. On a fresh
-clone run `python -m unittest discover -s tests -v` (24 tests, no large inputs).
-Once the pair is in `input/`, run `python app.py --selftest` for the 44-check
+clone run `python -m unittest discover -s tests -v` (50 tests, no large inputs).
+Once the pair is in `input/`, run `python app.py --selftest` for the 51-check
 GUI test.
 
 ### `verify_output.py` / `verify_json.py` fail after I changed something — why?

@@ -18,6 +18,6 @@ from its own `__file__`, so the folder can be cloned anywhere.
 | `templates/Offsets.hpp` | Canonical 47,736 B v7 Offsets template (401 labels, CRLF); locked legacy unit-test fixture. **Do not reformat** — the template lock and legacy rewrite hashes depend on these bytes. | — |
 | `ref/` | Vendored read-only C# format references from Perfare/Il2CppDumper (MIT). | — |
 
-Requirements: Python 3.11+, `capstone==5.0.7` (InitBase walk, VM Finder);
+Requirements: Python 3.11+, `capstone==5.0.9` (InitBase walk, VM Finder);
 `cryptography` or `pycryptodome` only when decoding ACE-protected metadata.
 Missing packages are auto-installed through pip on first use (`core/deps.py`).

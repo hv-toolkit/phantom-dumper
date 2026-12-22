@@ -271,24 +271,30 @@ def emulator_programs() -> list[dict]:
 
     env = os.environ
     user_home = env.get("USERPROFILE") or os.path.expanduser("~")
-    local = env.get("LOCALAPPDATA") or os.path.join(user_home, "AppData", "Local")
-    if os.name == "nt":
-        pf = env.get("ProgramFiles") or r"C:\Program Files"
-        pf86 = env.get("ProgramFiles(x86)") or r"C:\Program Files (x86)"
-        for base in (pf, pf86):
-            add("LDPlayer", "LDPlayer 9", os.path.join(base, "LDPlayer", "LDPlayer9", "dnplayer.exe"))
-            add("LDPlayer", "LDPlayer 4.0", os.path.join(base, "LDPlayer", "LDPlayer4.0", "dnplayer.exe"))
-            add("BlueStacks", "BlueStacks 5", os.path.join(base, "BlueStacks_nxt", "HD-Player.exe"))
-            add("BlueStacks", "BlueStacks", os.path.join(base, "BlueStacks", "HD-Player.exe"))
-            add("MuMu", "MuMu Player 12", os.path.join(base, "Netease", "MuMuPlayer-12.0", "shell", "MuMuPlayer.exe"))
-            add("MuMu", "MuMu Player 12", os.path.join(base, "Netease", "MuMu Player 12", "shell", "MuMuPlayer.exe"))
-            add("MuMu", "MuMu Player 6", os.path.join(base, "Netease", "MuMuPlayer", "NemuPlayer.exe"))
-            add("Nox", "NoxPlayer", os.path.join(base, "Nox", "bin", "Nox.exe"))
-            add_memu(os.path.join(base, "Microvirt", "MEmu"))
-            add("Genymotion", "Genymotion", os.path.join(base, "Genymobile", "Genymotion", "genymotion.exe"))
-            add("Genymotion", "Genymotion Player", os.path.join(base, "Genymobile", "Genymotion", "player.exe"))
+    local = env.get("LOCALAPPDATA") or (os.path.join(user_home, "AppData", "Local")
+                                        if os.name == "nt" else "")
+    # Scan the Windows install roots when the environment supplies them (unit
+    # tests do this on Linux too); the C:\ defaults only make sense on Windows.
+    pf = env.get("ProgramFiles") or (r"C:\Program Files" if os.name == "nt" else "")
+    pf86 = env.get("ProgramFiles(x86)") or (r"C:\Program Files (x86)" if os.name == "nt" else "")
+    for base in (pf, pf86):
+        if not base:
+            continue
+        add("LDPlayer", "LDPlayer 9", os.path.join(base, "LDPlayer", "LDPlayer9", "dnplayer.exe"))
+        add("LDPlayer", "LDPlayer 4.0", os.path.join(base, "LDPlayer", "LDPlayer4.0", "dnplayer.exe"))
+        add("BlueStacks", "BlueStacks 5", os.path.join(base, "BlueStacks_nxt", "HD-Player.exe"))
+        add("BlueStacks", "BlueStacks", os.path.join(base, "BlueStacks", "HD-Player.exe"))
+        add("MuMu", "MuMu Player 12", os.path.join(base, "Netease", "MuMuPlayer-12.0", "shell", "MuMuPlayer.exe"))
+        add("MuMu", "MuMu Player 12", os.path.join(base, "Netease", "MuMu Player 12", "shell", "MuMuPlayer.exe"))
+        add("MuMu", "MuMu Player 6", os.path.join(base, "Netease", "MuMuPlayer", "NemuPlayer.exe"))
+        add("Nox", "NoxPlayer", os.path.join(base, "Nox", "bin", "Nox.exe"))
+        add_memu(os.path.join(base, "Microvirt", "MEmu"))
+        add("Genymotion", "Genymotion", os.path.join(base, "Genymobile", "Genymotion", "genymotion.exe"))
+        add("Genymotion", "Genymotion Player", os.path.join(base, "Genymobile", "Genymotion", "player.exe"))
+    if local:
         add("Genymotion", "Genymotion", os.path.join(local, "Genymobile", "Genymotion", "genymotion.exe"))
         add("Genymotion", "Genymotion Player", os.path.join(local, "Genymobile", "Genymotion", "player.exe"))
+    if os.name == "nt":
         for drive in ("C:", "D:", "E:"):
             root = drive + "\\"
             add("LDPlayer", "LDPlayer 9", os.path.join(root, "LDPlayer", "LDPlayer9", "dnplayer.exe"))

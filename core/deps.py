@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 
-CAPSTONE_SPEC = "capstone==5.0.7"
+CAPSTONE_SPEC = "capstone==5.0.9"
 CRYPTO_SPECS = (("cryptography", "cryptography>=42"),
                 ("Crypto", "pycryptodome>=3.20"))
 

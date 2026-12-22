@@ -6,11 +6,11 @@
    python.org installer includes tkinter; on Linux install the `python3-tk`
    package if your distribution splits it out.
 2. Dependencies are **auto-installed through pip on first use** (`core/deps.py`:
-   `capstone==5.0.7` for InitBase walk, `cryptography` or `pycryptodome` for ACE
+   `capstone==5.0.9` for InitBase walk, `cryptography` or `pycryptodome` for ACE
    metadata). Optional pre-fetch for offline machines:
 
 ```powershell
-python -m pip install -r requirements.txt    # capstone==5.0.7
+python -m pip install -r requirements.txt    # capstone==5.0.9
 ```
 
 3. Optional — only for ACE-protected `global-metadata.dat` (marker

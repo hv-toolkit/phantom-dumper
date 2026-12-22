@@ -6,7 +6,7 @@
 # Pre-installing with this file is still recommended for offline machines.
 #
 # capstone drives the InitBase Finder walk and VM Finder disassembly.
-capstone==5.0.7
+capstone==5.0.9
 #
 # Optional: decrypt ACE-protected global-metadata.dat (marker 0x12724394).
 # Either backend works; core/deps.py auto-installs one if missing:

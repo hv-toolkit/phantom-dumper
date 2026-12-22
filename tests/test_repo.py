@@ -1141,7 +1141,7 @@ class EmulatorTests(unittest.TestCase):
         self.assertEqual(res["pid"], 4242)
         self.assertEqual(res["profile"], "LDPlayer")
         self.assertEqual(spawned[0][0], [cands[0]["path"]])
-        self.assertEqual(spawned[0][1], r"C:\e")
+        self.assertEqual(spawned[0][1], os.path.dirname(cands[0]["path"]) or None)
         self.assertEqual(res["seconds"], 4.0)
         self.assertEqual(polls["n"], 3)
 

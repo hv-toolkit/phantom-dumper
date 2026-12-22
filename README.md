@@ -9,7 +9,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/hv-toolkit/phantom-dumper/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](https://github.com/hv-toolkit/phantom-dumper/actions/workflows/ci.yml)
 [![CodeQL](https://img.shields.io/github/actions/workflow/status/hv-toolkit/phantom-dumper/codeql.yml?branch=main&label=CodeQL&logo=github&style=for-the-badge)](https://github.com/hv-toolkit/phantom-dumper/actions/workflows/codeql.yml)
 [![License](https://img.shields.io/github/license/hv-toolkit/phantom-dumper?color=8b5cf6&style=for-the-badge)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v1.0.0-7c3aed?style=for-the-badge)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.1.0-7c3aed?style=for-the-badge)](CHANGELOG.md)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white&style=for-the-badge)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%C2%B7%20Linux-0078D6?logo=windows&logoColor=white&style=for-the-badge)](#quickstart)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-8b5cf6?logo=gitbook&logoColor=white&style=for-the-badge)](CONTRIBUTING.md)
@@ -55,7 +55,7 @@
 - 📌 **Reproducible, hash-locked outputs.** The Free Fire MAX 2.135.1 reference set (including the full generic `Offsets.hpp`) is pinned by SHA-256 and checked by dedicated verifiers and offline unit tests; the canonical 401-label template remains a locked legacy fixture.
 - 🖥️ **Desktop GUI plus scriptable CLI.** Eleven tkinter tabs share one engine with the `tools/` scripts and `python -m core.*` entry points.
 - 📲 **Emulator attach, auto-start, install and runtime dump.** `core/adb.py` + `core/emulator.py` discover LDPlayer, BlueStacks, MuMu, Nox, MEmu, Genymotion, Waydroid and AVD instances (32 deduped endpoints, TCP-probed before `adb connect`), auto-start an installed host launcher when no device is online (LDPlayer `dnplayer.exe`, BlueStacks `HD-Player.exe`, MuMu, Nox, MEmu `memuc.exe start -n <vm>` with `MEmu.exe` fallback, Genymotion, Android AVD `emulator.exe -avd <name>`, Waydroid — or an explicit `emulator_exe`), install an APK/XAPK with ABI + density split selection, launch it, and dump `libil2cpp.so` + `global-metadata.dat` from root `/proc/<pid>/mem` (ELF32 + ELF64) or — with no root — from the installed APK splits. Every failure is a structured error with a hint (`adb_missing`, `device_offline`, `emulator_not_installed`, `emulator_timeout`, `root_denied`, `no_matching_abi`, `INSTALL_FAILED_*`, …), never a traceback.
-- 📦 **Zero-setup dependencies.** Missing `capstone==5.0.7` or an ACE AES backend (`cryptography` / `pycryptodome`) is pip-installed on first use through `core/deps.py`; if pip cannot run (offline, PEP 668) the dump still completes with InitBase marked not derived.
+- 📦 **Zero-setup dependencies.** Missing `capstone==5.0.9` or an ACE AES backend (`cryptography` / `pycryptodome`) is pip-installed on first use through `core/deps.py`; if pip cannot run (offline, PEP 668) the dump still completes with InitBase marked not derived.
 - ✅ **Built-in verification.** A 51-check GUI selftest, 50 offline unit tests, a 33-check emulator selftest, structural output verifiers, a JSON cross-checker and an IDA cross-checker ship with the repo; GitHub Actions runs the unit tests on Windows + Ubuntu and CodeQL scans every push.
 
 ### 📊 At a glance
@@ -97,7 +97,7 @@
 
 ## 🚀 Quick start
 
-**Requirements:** Python 3.11+ (tested on 3.11.9), `capstone==5.0.7`. `cryptography` or `pycryptodome` is optional and only needed for ACE-protected metadata. Missing packages are **auto-installed through pip on first use** (`core/deps.py`); pre-install for offline machines. tkinter ships with the python.org Windows installer.
+**Requirements:** Python 3.11+ (tested on 3.11.9), `capstone==5.0.9`. `cryptography` or `pycryptodome` is optional and only needed for ACE-protected metadata. Missing packages are **auto-installed through pip on first use** (`core/deps.py`); pre-install for offline machines. tkinter ships with the python.org Windows installer.
 
 ```powershell
 git clone https://github.com/hv-toolkit/phantom-dumper.git
@@ -435,7 +435,7 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 
 ## ✅ Verification
 
-| Gate | Result (2026-12-21) |
+| Gate | Result (2026-12-22) |
 |------|------------------------------|
 | `python app.py --selftest` | **PASS — 51 checks** (tabs, header, cards, ABI switching, synthetic dual-ABI XAPK import, AOB, InitBase derive, Emulator tab widgets, missing-adb error hint without traceback, install-without-bundle clean error, Start Emulator missing-exe error hint + start UI render, settings restored) |
 | `python -m unittest discover -s tests -v` | **50 tests OK** (template lock, 401 labels, offsets build hash, row semantics, generic `Offsets.hpp` builder incl. struct-relative value-type offsets + conventions block, `build_for()` generic path on the reference target, v23 stock/compact parser, field-offset precedence, IDA manifest, AOB parser/scanner, XAPK dual-ABI extraction, broken archive, deps bootstrap, emulator endpoints/discovery/attach errors/root modes/maps/ABI+splits/AXML/install/launch/runtime dump/ELF32 memdump, host launcher discovery + spawn/wait/error paths + attach auto-start, MEmu `memuc` VM list + hand-off wait, metadata zero-magic header + patch, duplicate `r--p` mmap rejection, bulk-read fast path + fallback, settings example ↔ defaults, repo hygiene) |
@@ -466,7 +466,7 @@ Latest crosscheck for MAX (`ida/ida_export.json`, 285,703 functions): `matches 6
 phantom-dumper/
 ├── app.py                    11-tab tkinter GUI, engine worker queue, --selftest
 ├── run.bat                   repo-relative launcher
-├── requirements.txt          capstone==5.0.7 (auto-installed; optional ACE backends in comments)
+├── requirements.txt          capstone==5.0.9 (auto-installed; optional ACE backends in comments)
 ├── settings.example.json     portable, relative-path settings template
 ├── core/
 │   ├── elf.py                bias-aware ELF32/ELF64 reader (segments, relocations, PT_LOAD overlap)
@@ -560,7 +560,7 @@ Ignored locally: `/input/`, `/input_ff/`, `/input_codm/`, `/outputs_*/`, `/ida/f
 | [`docs/runtime-capture.md`](docs/runtime-capture.md) | Frida attach method, per-package offsets, field tables, hashes, caveats |
 | [`docs/faq.md`](docs/faq.md) | Common questions: missing large files, Python/capstone, ACE, Offsets.hpp scope, mojibake notes |
 | [`tools/README.md`](tools/README.md) | Tool-by-tool CLI reference |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release history (v1.0.0 — 2026-12-20) |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history (v1.1.0 — 2026-12-22) |
 
 ---
 

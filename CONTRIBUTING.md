@@ -13,7 +13,7 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-Requirements: Python 3.11+, `capstone==5.0.7`. Optional: `cryptography` or
+Requirements: Python 3.11+, `capstone==5.0.9`. Optional: `cryptography` or
 `pycryptodome` for ACE-protected metadata; `tkinter` (bundled with the
 python.org Windows installer, `python3-tk` on Linux) for the GUI.
 
@@ -35,6 +35,10 @@ Free Fire MAX 2.135.1 pair under `input/` — see
 | IDA bridge | `core/ida_bridge.py`, `tools/ida_export.py`, `tools/ida_http.py` |
 | `Offsets.hpp` builder and template | `tools/build_offsets.py`, `tools/labels.py`, `tools/templates/Offsets.hpp` |
 | Verifiers and probes | `tools/verify_offsets.py`, `tools/verify_output.py`, `tools/verify_json.py`, `tools/probe.py` |
+| `core/emulator.py` | Emulator attach / auto-start / runtime dump | Unit tests + `python -m core.emulator selftest` (33 checks) |
+| `core/deps.py` | Runtime dependency bootstrap | Unit tests (`DepsTests` auto-install and pip-failure paths) |
+| `core/memdump.py` | Live memory dumper | Unit tests + `python -m core.memdump selftest` (needs the MAX input pair) |
+| `tools/derive_runtime.py` | Runtime offset derivation CLI | Unit tests + `python tools/derive_runtime.py --target all --offline --out <temp>` |
 | Tests | `tests/test_repo.py` |
 | Docs | `README.md`, `docs/*.md`, `tools/README.md` |
 
@@ -44,8 +48,8 @@ Architecture details and extension points: [`docs/architecture.md`](docs/archite
 
 | Change touches | Required checks |
 |----------------|-----------------|
-| Anything | `python -m unittest discover -s tests -v` (24 tests) and `python -m compileall -q app.py core tools tests` |
-| `core/elf.py`, `core/metadata.py`, `core/ace.py`, `core/layout.py`, `core/il2cpp.py`, `core/dumpers.py`, `core/finders.py`, `app.py` | Above + `python app.py --selftest` (44 checks, requires the MAX input pair) against the reference hashes |
+| Anything | `python -m unittest discover -s tests -v` (50 tests) and `python -m compileall -q app.py core tools tests` |
+| `core/elf.py`, `core/metadata.py`, `core/ace.py`, `core/layout.py`, `core/il2cpp.py`, `core/dumpers.py`, `core/finders.py`, `app.py` | Above + `python app.py --selftest` (51 checks, requires the MAX input pair) against the reference hashes |
 | `tools/build_offsets.py`, `tools/templates/Offsets.hpp` | Unit tests + `python tools/build_offsets.py` + `python tools/verify_offsets.py` (`errors=0`, SHA-256 unchanged) |
 | `core/xapk.py` | Unit tests (synthetic dual-ABI bundle) + selftest XAPK import steps |
 | Docs only | Link check by eye; no code checks needed |

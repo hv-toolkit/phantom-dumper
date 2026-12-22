@@ -1,10 +1,10 @@
 # Verification
 
 Everything in this file was run locally on 2026-12-20 and re-run on 2026-12-21
-after the standalone-pipeline, struct-relative value-type offset and emulator
-attach / auto-start changes (Windows, Python 3.11.9, capstone 5.0.7) and is
-enforced by committed tests and CI where the required inputs are present in the
-repository.
+and 2026-12-22 after the standalone-pipeline, struct-relative value-type offset,
+emulator attach / auto-start, runtime derivation and capstone `5.0.9` changes
+(Windows, Python 3.11.9, capstone 5.0.9) and is enforced by committed tests and
+CI where the required inputs are present in the repository.
 
 ## Gates at a glance
 
@@ -25,7 +25,7 @@ repository.
 
 Dependency bootstrap (`core/deps.py`) was verified on 2026-12-21 in a clean
 `venv` without system site packages: `deps.bootstrap()` pip-installed
-`capstone==5.0.7` and `cryptography>=42` and imported both on the first call;
+`capstone==5.0.9` and `cryptography>=42` and imported both on the first call;
 the two `DepsTests` unit tests cover the install command and pip-failure path.
 
 Live MEmu attach (2026-12-21): `MEmu.exe` exited `0xC0000409`
@@ -312,7 +312,7 @@ steps below.
 | Component | Version |
 |-----------|---------|
 | Python | 3.11.9 |
-| capstone | 5.0.7 |
+| capstone | 5.0.9 |
 | cryptography | 49.0.0 (optional, ACE metadata) |
 | tkinter | bundled with Python 3.11.9 (Windows) |
 | IDA Pro | 9.4 (IDA export / crosscheck) |

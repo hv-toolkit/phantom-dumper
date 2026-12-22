@@ -25,6 +25,9 @@ body:
         - Engine (core/elf, metadata, ace, layout, il2cpp, finders, dumpers)
         - GUI (app.py)
         - XAPK / APK import (core.xapk)
+        - Emulator attach / auto-start / runtime dump (core.emulator)
+        - Runtime offset derivation (tools/derive_runtime.py)
+        - Runtime dependency bootstrap (core.deps)
         - Live attach (core.memdump)
         - IDA bridge (core.ida_bridge, tools/ida_export.py, tools/ida_http.py)
         - Offsets.hpp builder / template
